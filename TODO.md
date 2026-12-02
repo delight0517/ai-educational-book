@@ -61,7 +61,7 @@ Status updated: 2026-12-03.
 - [x] Windows editor/reader shell; DOCX text import; RTF save; module reload seam.
 - [x] Only Chat local connector module; user-initiated messages only, read-only request mode, no saved bridge secret.
 - [x] Desktop shortcut points to the current installed executable.
-- [ ] User-reported first-launch failure fix has passed hidden checks and was installed, but visible open/interaction was not yet confirmed by user.
+- [ ] User-reported first-launch failure fix has passed hidden checks and was installed, but visible open/interaction was not yet confirmed by user. 2026-12-03 canonical file readback: installed `AiEducationalBook.exe` is `0.2.5`, 94,111,744 bytes, SHA-256 `902105b7bf5a0f128f51c78d229d52ce6bfb1528f04674b74a29bcd23debd8f8`; source package is now `0.2.7`, so the newest source is not installed. File readback alone does not verify a running window or the first-launch interaction.
 - [x] Headless export/import regression route (Task `aieb-runtime-acceptance-20261120`): Added the `--headless-roundtrip` command with explicit source/output/report paths; imports DOCX/RTF/TXT, writes a new RTF without a modal dialog, reopens it, and compares text. Release candidate build passed with 0 warnings/errors. Hidden-window candidate executions on synthetic Korean/special-character TXT (68 characters) and DOCX (40 characters) both exited 0 and reported `Passed=true` with matching imported/exported text. Installed-app verification was not run.
 
 ## Current task limits and safety

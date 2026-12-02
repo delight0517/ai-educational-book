@@ -7,7 +7,7 @@ The root `AiEducationalBook.csproj` is a separate legacy WPF document round-trip
 ## Source and release versions
 
 - Unified app source version observed in `apps/ai-educational-book-unified/apps/readest-app/package.json`: `0.2.7` (the latest public ZIP remains `unified-0.2.6`).
-- Installed executable readback on 2026-12-03: `0.2.5`, Windows x64, 94,111,744 bytes.
+- Installed executable readback on 2026-12-03 at `%LOCALAPPDATA%\\AI Educational Book\\AiEducationalBook.exe`: `0.2.5`, Windows x64, 94,111,744 bytes, SHA-256 `902105b7bf5a0f128f51c78d229d52ce6bfb1528f04674b74a29bcd23debd8f8`. The current source is `0.2.7`; this file readback does not prove the current source is installed or running.
 - Latest public GitHub release checked on 2026-12-03: `unified-0.2.6`. The local source and installed app are not assumed to match that release.
 
 The public 0.2.6 ZIP SHA-256 matched GitHub's asset digest, but its README describes the legacy WPF starter and its only license file is the root MIT license. Static inspection of the executable found Tauri/Wry markers; the archive was not executed. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the exact archive inventory and remaining license/SBOM gaps.
