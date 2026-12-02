@@ -217,6 +217,9 @@ describe('AiTutorDrawer', () => {
     );
     expect(searchUrl.searchParams.get('gsrsearch')).toContain('물리학');
     expect(searchUrl.searchParams.get('gsrsearch')).not.toContain('관계없는 다른 주제');
+    expect(searchUrl.searchParams.get('gsrsearch')).not.toContain(
+      '가중치를 조금씩 조정해 손실을 줄입니다.',
+    );
 
     const routerCall = routerFetch.mock.calls.find(([url]) =>
       String(url).startsWith('http://127.0.0.1:18880/v1/chat/completions'),
