@@ -2,14 +2,17 @@
 
 - [x] Create/confirm the official GitHub repository and owner.
 - [x] Confirm project name, public visibility, maintainers, issue policy, and release permissions.
-- [ ] Review source, bundled framework notices, and all transitive licenses; generate a release-specific SBOM.
+- [ ] Reconcile mixed source licensing: root LICENSE is MIT; the unified Readest/Tauri source includes an AGPL-3.0 LICENSE. Confirm applicable terms and include required license materials.
+- [ ] Review the exact bundled source/runtime notices and transitive licenses; generate a release-specific SBOM.
 - [ ] Remove local paths, private book content, credentials, generated build files, and user-specific artifacts from version control.
-- [ ] Add a clean Windows build workflow and reproducible release packaging.
+- [ ] Add CI for the canonical Tauri/Readest Windows app and reproducible packaging; the current workflow only builds the root WPF helper.
+- [ ] Keep a separate clean build/test job for the legacy WPF headless round-trip utility.
 - [ ] Obtain a CA-issued trusted code-signing certificate; current EXE/installer signatures are self-signed and untrusted by default.
 - [ ] Test install, upgrade, rollback, and uninstall on a clean Windows account while preserving user data.
-- [x] Publish source, license, notices, install instructions, checksum/signature, and release notes together (signature is self-signed; disclose this limitation).
+- [ ] Publish a corrected Tauri release bundle with matching source/license files, notices, install instructions, checksum/signature status, and accurate release notes. The public 0.2.6 ZIP currently contains only the root MIT LICENSE; see THIRD-PARTY-NOTICES.md.
 - [ ] Configure the in-app update feed only to the verified official repository and release asset types.
-- [x] Prepare and publish a responsive download page and self-contained Windows x64 ZIP with installer and SHA-256 manifest.
+- [x] Publish an initial responsive download page and Windows x64 ZIP with a latest-release link and SHA-256 data.
+- [ ] Correct and republish the page/package after resolving the Tauri/WPF documentation mismatch and mixed MIT/AGPL license contents.
 - [x] Confirm official GitHub repository owner and public hosting scope (`delight0517/ai-educational-book`).
 - [ ] Obtain approved Focus Fense/Bluecloud, Only Chat/3F Browser, and Secom Career Desk integration contracts; don't advertise these bridges as available until the adapters work end to end.
 

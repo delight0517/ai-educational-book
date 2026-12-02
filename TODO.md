@@ -1,9 +1,9 @@
 # AI Educational Book — Product TODO
 
-Project: `ai-educational-book-windows` (Windows WPF app)
-Canonical source: this folder. Current install: `%LOCALAPPDATA%\AI Educational Book`.
-Owner: `/root` (current Codex task); source work is serialized through `work/01-AIEB-WIN-001.md`.
-Status updated: 2026-11-10.
+Project: `ai-educational-book-unified` (Windows Tauri v2 app, Readest-based).
+Canonical app source: `apps/ai-educational-book-unified/apps/readest-app`; installed path: `%LOCALAPPDATA%\AI Educational Book\AiEducationalBook.exe`.
+The root `AiEducationalBook.csproj` is a separate legacy WPF headless round-trip utility, not the unified release app. Current task: `aieb-user-windows-backlog-20261202`.
+Status updated: 2026-12-03.
 
 ## Requested product roadmap
 
@@ -22,9 +22,10 @@ Status updated: 2026-11-10.
 - [ ] Use the user's clarification: Bluecloud sign-in is handled in FF Focus Fense. Identify its approved sync/share API, account permissions, and ownership boundary.
 - [ ] Implement opt-in upload, invite/link permissions, revoke access, sync status, conflict handling, and recovery. Verify with two test accounts/devices before sharing real books.
 
-### 3. Open-source, one-download distribution — Published v1.0.0
-- [x] Establish canonical public GitHub repository, owner/org, MIT license, and release policy.
-- [ ] Review dependency licenses and remove secrets/personal paths/sample private content. Partial audit: `pnpm licenses list --prod --json` reports 935 installed workspace license records across 22 expressions; upstream source confirms the sole `Unknown` metadata entry (`khroma`) uses MIT. The inventory also includes MPL-2.0 and `Apache-2.0 AND LGPL-3.0-or-later` entries. Added `/.env.tauri` to the readest app ignore file; verified the existing file is untracked and ignored without opening it. Preliminary findings are in `THIRD-PARTY-NOTICES.md`; the public `unified-0.2.6` Windows ZIP was inspected read-only: its downloaded SHA-256 matches the GitHub asset digest, but its five entries omit both `THIRD-PARTY-NOTICES.md` and an SBOM. The release-specific SBOM/notices and broader source secret/path/private-content audit therefore remain before publication; evidence is recorded in `THIRD-PARTY-NOTICES.md`.
+### 3. Open-source, one-download distribution — latest public tag unified-0.2.6; audit open
+- [x] Establish the canonical public GitHub repository and owner/org (`delight0517/ai-educational-book`).
+- [ ] Resolve the mixed license scope before describing the whole repository as MIT: root `LICENSE` is MIT; `apps/ai-educational-book-unified/LICENSE` is AGPL-3.0. Confirm the unified app's applicable terms and include the required license material in its release package.
+- [ ] Review dependency licenses and remove secrets/personal paths/sample private content. Partial audit: `pnpm licenses list --prod --json` reports 935 installed workspace license records across 22 expressions; upstream source confirms the sole `Unknown` metadata entry (`khroma`) uses MIT. The inventory also includes MPL-2.0 and `Apache-2.0 AND LGPL-3.0-or-later` entries. Added `/.env.tauri` to the readest app ignore file; verified the existing file is untracked and ignored without opening it. Preliminary findings are in `THIRD-PARTY-NOTICES.md`; the public `unified-0.2.6` Windows ZIP was inspected read-only: its downloaded SHA-256 matches the GitHub asset digest, but its five entries include only the root MIT `LICENSE` and omit the nested AGPL license, `THIRD-PARTY-NOTICES.md`, and an SBOM. The archive README describes WPF/.NET even though static executable inspection found Tauri/Wry markers. The release-specific SBOM/notices and broader source secret/path/private-content audit therefore remain before publication; evidence is recorded in `THIRD-PARTY-NOTICES.md`.
 - [ ] Create a reproducible one-download Windows package with installer/uninstaller, architecture/runtime requirements, checksums, and release notes; document build-from-source.
 - [ ] Add CI build and clean-machine/sandbox install verification. Publish only after repository ownership and release contents are confirmed.
 
@@ -41,18 +42,19 @@ Status updated: 2026-11-10.
 - [ ] Preserve drafts/settings/account state; block update during saves, uploads, authentication, or active chat. Provide cancel, restart-later, rollback, and visible update status.
 - [ ] Test no-update, new-release, bad-checksum, interrupted-download, cancel, and rollback cases before enabling updates.
 
-### 6. Download website and all-in-one Windows package — Published
-- [x] Publish an attractive responsive download page with a real Windows x64 package link, version, installation steps, feature/status table, and transparent integration requirements.
-- [x] Bundle the current self-contained Windows app, signed installer, certificate, checksums, and quick-start instructions in one ZIP; verify package integrity.
+### 6. Download website and Windows package — initial publication exists; correction pending
+- [x] Publish a responsive download page and a Windows x64 GitHub release ZIP with a working latest-release link; the current page/package contents were audited on 2026-12-03.
+- [ ] Correct the page's stale WPF/.NET/v1.0.0 and MIT-only claims; source copy is updated locally, but deployment of that correction remains pending.
+- [ ] Produce a release candidate for the canonical Tauri app with the nested AGPL license, verified third-party notices/SBOM, installer instructions, and accurate release notes. The current 0.2.6 ZIP has a Tauri/Wry executable but a WPF README and only the root MIT license; no release certificate was found inside the archive.
 - [ ] Include all application-owned features and required runtime in the package; connect optional AI/services only through their owning apps and supported adapters.
-- [ ] Do not claim the package includes all AI models or every external account service. The current AI feature is the Only Chat adapter, which uses the provider configured in Only Chat after the user connects and sends a message. Bluecloud/Secom/3F integrations require their owners' contracts.
+- [ ] Keep model and account claims scoped to the exact release. The unified app source has tutor/provider features; Bluecloud, Secom, and 3F integrations still require their owning apps' approved contracts. Do not infer shipped behavior from source-only checks.
 - [x] Deploy the page/package to the official GitHub Pages/release site.
 
 ### 7. Authenticode signing — Self-signed; publisher trust not established
 - [x] Sign EXE and installer with app-specific self-signed certificate; publish public certificate and thumbprint for integrity/source verification.
 - [ ] Replace self-signed certificate with a CA-issued trusted code-signing certificate so Windows validates the publisher and SmartScreen trust can be established.
 
-## Current product foundation
+## Legacy WPF document helper — separate from the unified Tauri release
 - [x] Windows editor/reader shell; DOCX text import; RTF save; module reload seam.
 - [x] Only Chat local connector module; user-initiated messages only, read-only request mode, no saved bridge secret.
 - [x] Desktop shortcut points to the current installed executable.
@@ -61,7 +63,7 @@ Status updated: 2026-11-10.
 
 ## Current task limits and safety
 - User clarified: Bluecloud login belongs to FF Focus Fense; 3F Browser is Only Chat's dedicated browser; Secom Career Desk owns an existing web posting system to share. Its shortcut resolves to `C:\Users\delig\AppData\Local\Programs\secom-career-desk\Secom Career Desk.exe`; its internals remain untouched.
-- The official GitHub owner/repository and release-signing trust root are unresolved. The local page/package can be prepared but public hosting/release remains pending.
+- The official repository is known (`delight0517/ai-educational-book`). The local download page and release README still describe the WPF/.NET starter while the unified Tauri app is the current source; the release workflow, license scope, SBOM/notices, and signing trust root remain unresolved. Public release changes remain pending.
 - External publication, account creation, OAuth, file upload/share, public GitHub release, and update installation are not authorized by this roadmap entry; implement preview/sandbox/local flows first and use explicit user-owned actions for real external side effects.
 - Source/build verification can continue in disjoint paths. Do not claim these integrations are implemented until exercised against their real service in a test account.
 
@@ -155,3 +157,8 @@ Tutor generation slice (2026-12-02): the fabricated response was replaced by a u
 Tutor-book export slice (2026-12-02): export output now has one chapter per student question with the corresponding teacher answer and preserves the transcript/video source. UI test confirms export IPC result reaches Writer book creation; UI suite passed 2/2, TypeScript and Biome passed. Rust formatter test passed (1/1) in debug profile; no installed/PDF export smoke.
 
 [x] PDF 어휘 학습/복습 (2026-12-02): DocumentLoader로 업로드한 PDF의 텍스트를 추출하고 Word Lens 빈도 등급별 어휘를 Learning 상태로 저장하며, 기한 도래 복습은 영속 SM-2를 사용한다. 실제 단일 페이지 PDF fixture를 PDF.js DocumentLoader로 열어 텍스트 레이어에서 학습 단어 두 곳을 표시하고 원문을 보존하는 통합 경로 `src/__tests__/document/pdf-vocabulary-loader.test.ts` 1/1 통과; importer/review/extraction 5/5, vocabulary suite 39/39, Biome/TypeScript도 통과. PDF text-layer DOM 하이라이트 경로 검증 완료; 설치 앱에서의 시각 렌더 확인은 별도.
+
+
+## 2026-12-03 — Unified Windows source and release identity
+
+The latest public release checked was `unified-0.2.6` (published 2026-11-26; official ZIP digest matched the downloaded archive). The executable contains static `Tauri`, `tauri::`, and `wry::` markers; the same markers are present in the locally installed app, whose file version is 0.2.5. The tracked root `README.md`, download-page copy, and Windows build workflow still describe/build the separate WPF utility. The unified source version is 0.2.5 and has a nested AGPL-3.0 license while the repository root LICENSE is MIT. Keep release/package checks unchecked until source, docs, license contents, SBOM/notices, build workflow, and artifact agree. No archive content was executed, and no release was published.

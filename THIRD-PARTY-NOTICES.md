@@ -1,12 +1,8 @@
 # Third-party notices
 
-The Windows release bundles the .NET 8 Windows Desktop runtime and WPF framework
-as a self-contained application. Microsoft runtime licensing and notices are
-available from Microsoft's .NET documentation and the .NET repository.
+This is a preliminary source and package audit, not a complete release notice or SBOM. The current unified Windows application is the Readest-based Tauri v2 app under `apps/ai-educational-book-unified/apps/readest-app`. The root WPF project is a separate legacy document round-trip utility and is not the current unified release application.
 
-The app also uses .NET platform libraries for ZIP/XML processing. No additional
-NuGet packages are referenced by the app project. Confirm the exact runtime
-component notices and include the release-specific SBOM before public release.
+The source tree has mixed license scopes: the root `LICENSE` is MIT and the unified app subtree includes a GNU AGPL-3.0 `LICENSE`. The public Windows ZIP checked on 2026-12-03 includes only the root MIT license, not the nested AGPL license, third-party notices, or a release-specific SBOM. Do not treat this document as clearance to publish that package.
 
 ## Readest workspace production dependency inventory — 2026-12-03
 
@@ -33,3 +29,12 @@ inventory is not a complete legal or source-content clearance.
 ## Public Windows release archive audit — 2026-12-03
 
 The latest public GitHub release checked was [`unified-0.2.6`](https://github.com/delight0517/ai-educational-book/releases/tag/unified-0.2.6), published 2026-11-26. Its `AI-Educational-Book-Windows-x64.zip` asset is 60,428,174 bytes and declares SHA-256 `1d13cf527b47eecfe4edca07da0b89766454b3baab3e4233de74bd2cab0904a0`. The locally downloaded archive matched that digest. Read-only ZIP inventory found exactly five entries: `AiEducationalBook.exe`, `Install-Windows.ps1`, `LICENSE`, `README.md`, and `SHA256.txt`; it contains neither `THIRD-PARTY-NOTICES.md` nor an SBOM. No archive contents were executed. This confirms a gap in the currently published package; it does not establish the license inventory of the binary's actual dependency payload. Keep the release-specific SBOM, applicable notices, and source-content audit unchecked until a corrected candidate is assembled and verified.
+
+
+## Unified app source and public release license audit — 2026-12-03
+
+The repository has distinct source license files: root `LICENSE` is MIT, while `apps/ai-educational-book-unified/LICENSE` is GNU AGPL-3.0. The unified app package identifies as `@readest/readest-app`, version 0.2.5, and its Tauri configuration uses that package version. Do not describe the entire repository or unified app as MIT-only; the exact license scope of project-specific changes needs review.
+
+The latest public release checked was [`unified-0.2.6`](https://github.com/delight0517/ai-educational-book/releases/tag/unified-0.2.6). Its Windows ZIP matched the official SHA-256 `1d13cf527b47eecfe4edca07da0b89766454b3baab3e4233de74bd2cab0904a0`. The archive has five entries: `AiEducationalBook.exe`, `Install-Windows.ps1`, `LICENSE`, `README.md`, and `SHA256.txt`. Its only license entry is the root MIT text; it omits the nested AGPL-3.0 license, third-party notices, and an SBOM. The embedded README describes the WPF/.NET starter, whereas the executable's static strings include `Tauri`, `tauri::`, and `wry::`; the same markers appear in the locally installed 0.2.5 executable. These are read-only metadata/string checks; neither executable was run for this audit.
+
+The current root CI workflow publishes a WPF helper candidate and does not build the Tauri app. The download page still describes v1.0.0/.NET and says the publisher certificate is available inside the release flow, but the 0.2.6 ZIP does not contain that certificate. Correct source identity, license scope, Tauri CI/package generation, SBOM, notices, and release copy before publishing or marking distribution complete.
