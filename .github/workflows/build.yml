@@ -46,16 +46,20 @@ jobs:
       - name: Install workspace dependencies
         working-directory: apps/ai-educational-book-unified
         run: pnpm install --frozen-lockfile
-      - name: Prepare private Tauri build environment
+      - name: Prepare non-secret Tauri build configuration
         shell: pwsh
-        env:
-          AIEB_TAURI_BUILD_ENV: ${{ secrets.AIEB_TAURI_BUILD_ENV }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:AIEB_TAURI_BUILD_ENV)) {
-            throw 'Configure the repository Actions secret AIEB_TAURI_BUILD_ENV before dispatching a Tauri candidate build.'
+          $appDir = Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/apps/readest-app'
+          $example = Join-Path $appDir '.env.tauri.example'
+          $envFile = Join-Path $appDir '.env.tauri'
+          if (-not (Test-Path -LiteralPath $example -PathType Leaf)) {
+            throw 'Tracked .env.tauri.example is required for a reproducible public Tauri build.'
           }
-          $envFile = Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/apps/readest-app/.env.tauri'
-          [System.IO.File]::WriteAllText($envFile, $env:AIEB_TAURI_BUILD_ENV, [System.Text.UTF8Encoding]::new($false))
+          $configuration = Get-Content -LiteralPath $example -Raw
+          if ($configuration -notmatch '(?m)^NEXT_PUBLIC_APP_PLATFORM=tauri[ ]*$') {
+            throw 'The tracked Tauri example must select the tauri platform.'
+          }
+          Copy-Item -LiteralPath $example -Destination $envFile
       - name: Build static frontend
         working-directory: apps/ai-educational-book-unified/apps/readest-app
         env:
@@ -67,7 +71,19 @@ jobs:
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target'
           node scripts/tauri.mjs build --no-bundle --config '{"build":{"beforeBuildCommand":""}}'
-      - name: Check embedded frontend and write checksum
+      - name: Prepare candidate artifact directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path 'artifacts/tauri-windows-x64' | Out-Null
+      - name: Generate source and dependency SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: apps/ai-educational-book-unified
+          format: spdx-json
+          output-file: artifacts/tauri-windows-x64/SBOM.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+      - name: Package licensed Tauri Windows candidate
         shell: pwsh
         run: |
           $candidate = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target/release/AiEducationalBook.exe'
@@ -78,12 +94,29 @@ jobs:
           if ($item.Length -lt 78643200) {
             throw "Tauri candidate is $($item.Length) bytes; expected at least 78643200 bytes with embedded frontend."
           }
-          New-Item -ItemType Directory -Force -Path 'artifacts/tauri-windows-x64' | Out-Null
-          Copy-Item -LiteralPath $candidate -Destination 'artifacts/tauri-windows-x64/AiEducationalBook.exe'
-          $hash = (Get-FileHash -LiteralPath 'artifacts/tauri-windows-x64/AiEducationalBook.exe' -Algorithm SHA256).Hash
-          [System.IO.File]::WriteAllText('artifacts/tauri-windows-x64/SHA256.txt', "$hash  AiEducationalBook.exe`n", [System.Text.UTF8Encoding]::new($false))
-      - name: Upload Tauri candidate only
+          $modulePath = Join-Path $env:GITHUB_WORKSPACE 'scripts/windows-release-lifecycle.psm1'
+          Import-Module -Name $modulePath -Force
+          $appDir = Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/apps/readest-app'
+          $appPackage = Get-Content -LiteralPath (Join-Path $appDir 'package.json') -Raw | ConvertFrom-Json
+          $thumbnail = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target/release/readest_thumbnail.dll'
+          $packageArgs = @{
+            CandidateExe = $candidate
+            SbomPath = (Join-Path $env:GITHUB_WORKSPACE 'artifacts/tauri-windows-x64/SBOM.spdx.json')
+            MitLicensePath = (Join-Path $env:GITHUB_WORKSPACE 'LICENSE')
+            AgplLicensePath = (Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/LICENSE')
+            NoticesPath = (Join-Path $env:GITHUB_WORKSPACE 'THIRD-PARTY-NOTICES.md')
+            InstallerPath = (Join-Path $env:GITHUB_WORKSPACE 'Install-Windows.ps1')
+            UninstallerPath = (Join-Path $env:GITHUB_WORKSPACE 'Uninstall-Windows.ps1')
+            LifecycleModulePath = $modulePath
+            OutputZip = (Join-Path $env:GITHUB_WORKSPACE "artifacts/tauri-windows-x64/AI-Educational-Book-unified-windows-x64-$($appPackage.version).zip")
+            Version = [string]$appPackage.version
+            SourceRevision = $env:GITHUB_SHA
+          }
+          if (Test-Path -LiteralPath $thumbnail -PathType Leaf) { $packageArgs.ThumbnailDllPath = $thumbnail }
+          $package = New-AiebWindowsCandidatePackage @packageArgs
+          Write-Host "Candidate ZIP SHA-256: $($package.PackageSha256)"
+      - name: Upload packaged Tauri candidate only
         uses: actions/upload-artifact@v4
         with:
           name: AI-Educational-Book-tauri-windows-x64-candidate
-          path: artifacts/tauri-windows-x64/*
+          path: artifacts/tauri-windows-x64/*.zip*

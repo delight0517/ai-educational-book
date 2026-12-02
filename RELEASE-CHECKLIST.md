@@ -3,9 +3,9 @@
 - [x] Create/confirm the official GitHub repository and owner.
 - [x] Confirm project name, public visibility, maintainers, issue policy, and release permissions.
 - [ ] Reconcile mixed source licensing: root LICENSE is MIT; the unified Readest/Tauri source includes an AGPL-3.0 LICENSE. Confirm applicable terms and include required license materials.
-- [ ] Review the exact bundled source/runtime notices and transitive licenses; generate a release-specific SBOM.
+- [ ] Review exact bundled source/runtime notices and transitive licenses. The manual Tauri job now adds an SPDX source/dependency SBOM and packages the current notice inventory, but the generated SBOM has not been inspected or reconciled against the built binary.
 - [ ] Remove local paths, private book content, credentials, generated build files, and user-specific artifacts from version control.
-- [ ] Run and verify the manual Tauri/Readest Windows candidate job; it now builds the executable and checksum when `AIEB_TAURI_BUILD_ENV` is configured. Add reproducible packaging and clean-install verification before checking this item.
+- [ ] Run and verify the manual Tauri/Readest Windows candidate job. It now creates a ZIP with installer/uninstaller scripts, both repository license texts, current notices, an SPDX SBOM, provenance, and checksums. The workflow has not run; verify the archive and perform install/upgrade/rollback/uninstall checks on a clean Windows account before checking this item.
 - [ ] Keep a separate clean build/test job for the legacy WPF headless round-trip utility.
 - [ ] Obtain a CA-issued trusted code-signing certificate; current EXE/installer signatures are self-signed and untrusted by default.
 - [ ] Test install, upgrade, rollback, and uninstall on a clean Windows account while preserving user data.

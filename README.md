@@ -39,7 +39,7 @@ powershell -NoProfile -File .\\Install-Windows.ps1
 
 The installer checks the candidate, runs a visible-window smoke check, and records a rollback path. Never install the root WPF helper as the unified app.
 
-The current `.github/workflows/build.yml` builds the legacy WPF helper on pushes and pull requests and has a separate manual Tauri candidate job gated on the repository secret `AIEB_TAURI_BUILD_ENV`. That job uploads only the executable and checksum; it has not been run, does not produce the complete release ZIP, and does not install the app.
+The manual Tauri candidate job uses the tracked non-secret `.env.tauri.example`, builds the standalone executable, generates a source/dependency SPDX SBOM, and packages the executable, optional thumbnail helper, install/uninstall scripts, both repository license texts, current notices, provenance, and checksums into a candidate ZIP. It uploads only that ZIP and its checksum sidecar; it does not publish, install, or sign the app. The workflow has not yet run on GitHub, and clean-machine installation remains unverified.
 
 ## License scope
 

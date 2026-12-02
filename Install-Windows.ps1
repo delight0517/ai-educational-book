@@ -1,10 +1,14 @@
-﻿param(
+param(
     [string]$CandidateExe = '',
     [switch]$CloseRunning,
-    [switch]$SkipSmokeTest
+    [switch]$SkipSmokeTest,
+    [switch]$SkipLibrarySetup
 )
 
 $ErrorActionPreference = 'Stop'
+$modulePath = Join-Path $PSScriptRoot 'scripts/windows-release-lifecycle.psm1'
+if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) { throw "Release lifecycle module missing: $modulePath" }
+Import-Module -Name $modulePath -Force
 $appName = 'AI Educational Book'
 $processName = 'AiEducationalBook'
 $installRoot = Join-Path $env:LOCALAPPDATA $appName
@@ -12,7 +16,8 @@ $rollbackRoot = Join-Path $PSScriptRoot 'recovery\install-rollback'
 $minEmbeddedBytes = 78643200L # 75 MiB minimum for Tauri custom-protocol embedded static frontend
 
 if ([string]::IsNullOrWhiteSpace($CandidateExe)) {
-    $CandidateExe = Join-Path $PSScriptRoot 'recovery\cargo-target\release\AiEducationalBook.exe'
+    $repositoryCandidate = Join-Path $PSScriptRoot 'recovery\cargo-target\release\AiEducationalBook.exe'
+    $CandidateExe = Resolve-AiebCandidateExecutable -CandidateExe '' -PackageRoot $PSScriptRoot -RepositoryCandidate $repositoryCandidate
 }
 
 if (-not (Test-Path -LiteralPath $CandidateExe -PathType Leaf)) {
@@ -149,13 +154,11 @@ try {
         throw 'Staged executable hash mismatch.'
     }
 
-    if (Test-Path -LiteralPath $liveExe) {
+    if (Test-Path -LiteralPath $liveExe -PathType Leaf) {
         $installedItem = Get-Item -LiteralPath $liveExe
-        $installedHash = (Get-FileHash -LiteralPath $liveExe -Algorithm SHA256).Hash
         if ($installedItem.Length -ge $minEmbeddedBytes) {
-            $backup = Join-Path $rollbackRoot ('AiEducationalBook-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.exe')
-            Copy-Item -LiteralPath $liveExe -Destination $backup -Force
-            Set-Content -LiteralPath "$backup.sha256" -Encoding ascii -Value $installedHash
+            $backup = New-AiebRollbackBackup -SourceExe $liveExe -RollbackRoot $rollbackRoot -MinimumBytes $minEmbeddedBytes
+            if (-not $backup) { throw 'The existing installation could not be backed up safely.' }
         }
     }
 
@@ -179,19 +182,15 @@ try {
         "RollbackDir: $rollbackRoot"
     )
 
-    # Clean up all previous versions once the new version is verified and promoted
-    if (Test-Path -LiteralPath $rollbackRoot) {
-        $expiredBackups = Get-ChildItem -LiteralPath $rollbackRoot -Filter 'AiEducationalBook-*.exe' -File -ErrorAction SilentlyContinue
-        foreach ($expired in $expiredBackups) {
-            Remove-Item -LiteralPath $expired.FullName -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath "$($expired.FullName).sha256" -Force -ErrorAction SilentlyContinue
-        }
-    }
+    # Keep the two newest backups only when their sidecar hashes verify.
+    $expiredBackups = @(Remove-AiebExpiredRollbackBackups -RollbackRoot $rollbackRoot -KeepLatest 2 -MinimumBytes $minEmbeddedBytes)
+    if ($expiredBackups.Count -gt 0) { Write-Host "Removed expired rollback backups: $($expiredBackups -join ', ')" }
 
     Write-Host "Installed to $liveExe ($($sourceInfo.Length) bytes)"
     Write-Host "SHA-256: $expectedSha256"
     Write-Host "SmokeTest: $smokeStatus"
 
+    if (-not $SkipLibrarySetup) {
     # Universal User Library Storage & Millie Shortcut Initialization
     try {
         $userDoc = [Environment]::GetFolderPath('MyDocuments')
@@ -262,11 +261,27 @@ public class ShortcutHelperInstaller {
     } catch {
         Write-Warning "Library storage initialization warning: $_"
     }
+    }
 }
 catch {
-    if ($backup -and (Test-Path -LiteralPath $backup)) {
-        Copy-Item -LiteralPath $backup -Destination $liveExe -Force -ErrorAction SilentlyContinue
-        Write-Warning "Rolled back live executable from $backup"
+    if ($backup) {
+        if (Test-AiebRollbackBackup -Path $backup -MinimumBytes $minEmbeddedBytes) {
+            $restorePath = Join-Path $installRoot ('.restore-' + [Guid]::NewGuid().ToString('N') + '.exe')
+            try {
+                Copy-Item -LiteralPath $backup -Destination $restorePath
+                $expectedBackupHash = (Get-Content -LiteralPath "$backup.sha256" -Raw).Trim()
+                $restoreHash = (Get-FileHash -LiteralPath $restorePath -Algorithm SHA256).Hash
+                if (-not $restoreHash.Equals($expectedBackupHash, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Rollback staging hash mismatch.' }
+                Move-Item -LiteralPath $restorePath -Destination $liveExe -Force
+                $liveHash = (Get-FileHash -LiteralPath $liveExe -Algorithm SHA256).Hash
+                if (-not $liveHash.Equals($expectedBackupHash, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Restored executable hash mismatch.' }
+                Write-Warning "Rolled back live executable from $backup"
+            } finally {
+                Remove-Item -LiteralPath $restorePath -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            Write-Warning "Rollback backup failed hash verification; no restore was attempted: $backup"
+        }
     }
     throw
 }
