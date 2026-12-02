@@ -122,6 +122,7 @@ export default function GrowthSkillTreeDrawer({
 
   const activeSkill =
     db?.skills.find((s) => s.id === db.active_skill_id) ?? db?.skills[0] ?? null;
+  const activeResearcher = db?.researchers.find((researcher) => researcher.modality === db.active_modality);
 
   const handleDetectFromWriting = async (isMillie: boolean) => {
     try {
@@ -436,7 +437,7 @@ export default function GrowthSkillTreeDrawer({
           {tab === 'researchers' && db && (
             <div className="space-y-3">
               <div className="rounded-xl border border-primary/30 bg-primary/5 p-3">
-                현재 선택된 최적 교육 방식: <strong className="text-primary">{db.active_modality}</strong>
+                현재 선택된 최적 교육 방식: <strong className="text-primary">{activeResearcher?.modality_label ?? db.active_modality}</strong>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {db.researchers.map((r) => (

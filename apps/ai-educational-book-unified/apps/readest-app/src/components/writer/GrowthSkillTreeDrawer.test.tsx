@@ -61,6 +61,33 @@ describe('GrowthSkillTreeDrawer', () => {
           },
         };
       }
+      if (command === 'growth_record_learning_feedback') {
+        return {
+          ...initialDatabase,
+          active_modality: 'visual_diagram',
+          researchers: [
+            {
+              id: 'res_visual',
+              name: '닥터 비주얼',
+              modality: 'visual_diagram',
+              modality_label: '이미지로 보여주기 · 상황 도식화',
+              passion_score: 0.84,
+              speakable_accuracy: 0.82,
+              trials: 4,
+              negative_hits: 1,
+            },
+          ],
+          council_logs: [
+            {
+              timestamp_unix: 1_800_000_000,
+              trigger_reason: '글만 읽으니 지루해',
+              previous_modality: 'real_life_roleplay',
+              chosen_modality: 'visual_diagram',
+              summary: '연구원 회의 결과 교육 방식을 이미지·상황 도식으로 변경했습니다.',
+            },
+          ],
+        };
+      }
       throw new Error(`Unexpected command: ${command}`);
     });
   });
@@ -139,5 +166,35 @@ describe('GrowthSkillTreeDrawer', () => {
     expect(screen.queryByText('오래된 노트')).toBeNull();
     expect(screen.queryByText('날짜 없는 노트')).toBeNull();
     expect(screen.getByText('최근 45일 이내 활성 글 1건 / 전체 3건 (클릭 시 본문으로 바로 이동)')).toBeTruthy();
+  });
+
+  it('routes negative feedback to the researcher council and shows its selected modality', async () => {
+    render(
+      <GrowthSkillTreeDrawer
+        isOpen
+        onClose={vi.fn()}
+        currentText=""
+        documents={[]}
+        onJumpToDocument={vi.fn()}
+        onOpen3DForest={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '🧪 개인 연구원 회의' }));
+    fireEvent.change(screen.getByPlaceholderText('피드백 입력 (예: 글만 읽으니 지루해, 이미지나 롤플레이로 해줘)'), {
+      target: { value: '글만 읽으니 지루해' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '👎 변곡점/부정 피드백 (연구원 회의 소집)' }));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('growth_record_learning_feedback', {
+        triggerReason: '글만 읽으니 지루해',
+        isNegative: true,
+        passionRating: 0.2,
+        speakableOk: false,
+      });
+      expect(screen.getAllByText('이미지로 보여주기 · 상황 도식화')).toHaveLength(2);
+      expect(screen.getByText('연구원 회의 결과 교육 방식을 이미지·상황 도식으로 변경했습니다.')).toBeTruthy();
+    });
   });
 });
