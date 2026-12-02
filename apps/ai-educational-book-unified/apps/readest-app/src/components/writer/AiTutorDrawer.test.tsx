@@ -311,6 +311,56 @@ describe('AiTutorDrawer', () => {
     expect(request.messages[0].content).toContain(expectedGuidance);
   });
 
+  it('imports SRT captions after removing cue numbers, timestamps, tags, and entities', async () => {
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    const captions = new File(
+      [
+        [
+          '1',
+          '00:00:01,000 --> 00:00:02,000',
+          '오늘은 <i>경사 하강법</i>을 봅니다.',
+          '',
+          '2',
+          '00:00:02,000 --> 00:00:03,000',
+          '기울기 &amp; 손실을 살핍니다.',
+        ].join('\n'),
+      ],
+      'lesson.srt',
+      { type: 'application/x-subrip' },
+    );
+    fireEvent.change(await screen.findByLabelText('YouTube 자막 파일 가져오기'), {
+      target: { files: [captions] },
+    });
+    const transcriptInput = screen.getByPlaceholderText(
+      '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
+    ) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(transcriptInput.value).toBe(
+        ['오늘은 경사 하강법을 봅니다.', '기울기 & 손실을 살핍니다.'].join('\n'),
+      );
+    });
+  });
+
+  it('rejects unsupported transcript file types without changing the existing text', async () => {
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    const captions = new File(['do not import'], 'captions.json', {
+      type: 'application/json',
+    });
+    fireEvent.change(await screen.findByLabelText('YouTube 자막 파일 가져오기'), {
+      target: { files: [captions] },
+    });
+    expect(await screen.findByText('VTT, SRT 또는 TXT 자막 파일을 선택해 주세요.')).toBeTruthy();
+    expect(
+      (screen.getByPlaceholderText(
+        '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
+      ) as HTMLTextAreaElement).value,
+    ).toBe('');
+    expect(invoke).not.toHaveBeenCalledWith(
+      'studio_save_tutor_profile',
+      expect.anything(),
+    );
+  });
+
   it('does not render a source link for non-YouTube or insecure URLs', async () => {
     tutor.youtube_url = 'javascript:alert(1)';
     render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
@@ -350,6 +400,75 @@ describe('AiTutorDrawer', () => {
         expect.stringContaining('## 1장 · 경사 하강법'),
       );
       expect(onClose).toHaveBeenCalled();
+    });
+  });
+  it('imports a WebVTT caption file into the YouTube tutor transcript before indexing it', async () => {
+    invoke.mockImplementation(
+      async (
+        command: string,
+        args?: {
+          role?: string;
+          content?: string;
+          profile?: Partial<TutorProfile>;
+        },
+      ) => {
+        if (command === 'studio_select_best_tutor_model') {
+          return { model_id: 'router/test-model', reason: 'youtube test' };
+        }
+        if (command === 'studio_save_tutor_profile') return args?.profile;
+        if (command === 'studio_list_tutor_profiles') return [tutor];
+        if (command === 'studio_get_parity_report') {
+          return {
+            current_os: 'windows',
+            current_arch: 'x64',
+            parity_status: 'ready',
+            engine_version: '1',
+            features: [],
+          };
+        }
+        throw new Error(`Unexpected command: ${command}`);
+      },
+    );
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    const captions = new File(
+      [
+        'WEBVTT\n\n00:00:00.000 --> 00:00:01.500\n<c.green>오늘은 경사 하강법</c>을 봅니다.\n\ncue-2\n00:00:02.000 --> 00:00:03.000 align:start\n기울기를 따라 손실을 줄입니다.',
+      ],
+      'lesson.vtt',
+      { type: 'text/vtt' },
+    );
+    fireEvent.change(await screen.findByLabelText('YouTube 자막 파일 가져오기'), {
+      target: { files: [captions] },
+    });
+
+    const transcriptInput = screen.getByPlaceholderText(
+      '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
+    ) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(transcriptInput.value).toBe('오늘은 경사 하강법을 봅니다.\n기울기를 따라 손실을 줄입니다.');
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('선생님 이름 (예: 파인만)'), {
+      target: { value: '영상 선생님' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('YouTube URL (선택)'), {
+      target: { value: 'https://www.youtube.com/watch?v=lesson-1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '선생님 저장 (AI Router)' }));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'studio_save_tutor_profile',
+        expect.objectContaining({
+          profile: expect.objectContaining({
+            name: '영상 선생님',
+            youtube_url: 'https://www.youtube.com/watch?v=lesson-1',
+            transcript: '오늘은 경사 하강법을 봅니다.\n기울기를 따라 손실을 줄입니다.',
+            selected_model: 'router/test-model',
+          }),
+        }),
+      );
     });
   });
 });

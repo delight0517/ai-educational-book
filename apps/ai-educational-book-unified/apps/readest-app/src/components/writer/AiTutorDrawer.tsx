@@ -72,6 +72,57 @@ function normalizeTutorTerms(text: string): string[] {
   );
 }
 
+function parseTutorCaptionTranscript(source: string): string {
+  const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  const paragraphs: string[] = [];
+  let currentLines: string[] = [];
+  const flush = () => {
+    const text = currentLines.join(' ').replace(/[ \t]+/g, ' ').trim();
+    if (text) paragraphs.push(text);
+    currentLines = [];
+  };
+  const timestamp = /^(?:\d{2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->/;
+
+  let skippingBlock = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!.trim();
+    if (!line) {
+      flush();
+      skippingBlock = false;
+      continue;
+    }
+    if (skippingBlock) continue;
+    if (/^(?:NOTE(?:\s|$)|STYLE|REGION)/i.test(line)) {
+      flush();
+      skippingBlock = true;
+      continue;
+    }
+    if (/^(?:WEBVTT|Kind:|Language:)/i.test(line)) {
+      flush();
+      continue;
+    }
+    if (timestamp.test(line)) {
+      flush();
+      continue;
+    }
+    if (!currentLines.length && timestamp.test(lines[index + 1]?.trim() ?? '')) continue;
+
+    const text = line
+      .replace(/<v(?:\s+[^>]*)?>/gi, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&amp;/gi, '&')
+      .trim();
+    if (text) currentLines.push(text);
+  }
+  flush();
+  return paragraphs.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function buildFallbackTranscriptIndex(transcript: string): TutorTranscriptIndexEntry[] {
   const parts = transcript
     .split(/[\r\n]+|(?<=[.!?。！？])\s+/)
@@ -240,6 +291,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeTitle, setYoutubeTitle] = useState('');
   const [transcript, setTranscript] = useState('');
+  const [captionLoading, setCaptionLoading] = useState(false);
   const [question, setQuestion] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [focusChat, setFocusChat] = useState(false);
@@ -309,6 +361,34 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
       setStatusMsg(`AI Router 모델 배정: ${route.model_id}`);
     } catch (err) {
       setStatusMsg(`저장 오류: ${String(err)}`);
+    }
+  };
+
+  const handleCaptionFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    if (!/\.(?:vtt|srt|txt)$/i.test(file.name)) {
+      setStatusMsg('VTT, SRT 또는 TXT 자막 파일을 선택해 주세요.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setStatusMsg('자막 파일은 4MB 이하만 가져올 수 있습니다.');
+      return;
+    }
+    setCaptionLoading(true);
+    try {
+      const parsedTranscript = parseTutorCaptionTranscript(await file.text());
+      if (!parsedTranscript) {
+        setStatusMsg('파일에서 자막 문장을 찾지 못했습니다.');
+        return;
+      }
+      setTranscript(parsedTranscript);
+      setStatusMsg(`${file.name} 자막 ${parsedTranscript.length}자를 대본에 불러왔습니다.`);
+    } catch {
+      setStatusMsg('자막 파일을 읽지 못했습니다.');
+    } finally {
+      setCaptionLoading(false);
     }
   };
 
@@ -613,6 +693,17 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
                     className='textarea textarea-xs textarea-bordered w-full h-20'
                     placeholder='유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)'
                   />
+                  <label className='flex items-center gap-2'>
+                    <span>자막 파일 가져오기</span>
+                    <input
+                      aria-label='YouTube 자막 파일 가져오기'
+                      type='file'
+                      accept='.vtt,.srt,.txt,text/vtt,application/x-subrip,text/plain'
+                      disabled={captionLoading}
+                      onChange={(e) => void handleCaptionFile(e)}
+                      className='file-input file-input-xs file-input-bordered'
+                    />
+                  </label>
                   <button type='submit' className='btn btn-xs btn-primary w-full'>
                     선생님 저장 (AI Router)
                   </button>
