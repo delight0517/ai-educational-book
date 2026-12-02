@@ -126,7 +126,7 @@ describe('AiTutorDrawer', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses the persisted transcript index to retrieve relevant context for the selected Router model', async () => {
+  it('uses the persisted transcript index with Auto Router priority routing', async () => {
     const indexEntry = (text: string) => {
       const offset = tutor.transcript.indexOf(text);
       const startChar = Array.from(tutor.transcript.slice(0, offset)).length;
@@ -182,7 +182,7 @@ describe('AiTutorDrawer', () => {
     );
     expect(routerCall).toBeDefined();
     const request = JSON.parse(routerCall?.[1]?.body as string);
-    expect(request.model).toBe('router/test-model');
+    expect(request.model).toBe('auto');
     expect(request.messages[request.messages.length - 1]!).toEqual({
       role: 'user',
       content: '경사 하강법은 손실을 어떻게 줄이나요?',
@@ -457,7 +457,7 @@ describe('AiTutorDrawer', () => {
         },
       ) => {
         if (command === 'studio_select_best_tutor_model') {
-          return { model_id: 'router/test-model', reason: 'youtube test' };
+          return { model_id: 'auto', reason: 'Auto Router priority route' };
         }
         if (command === 'studio_save_tutor_profile') return args?.profile;
         if (command === 'studio_list_tutor_profiles') return [tutor];
@@ -511,7 +511,7 @@ describe('AiTutorDrawer', () => {
             name: '영상 선생님',
             youtube_url: 'https://www.youtube.com/watch?v=lesson-1',
             transcript: '오늘은 경사 하강법을 봅니다.\n기울기를 따라 손실을 줄입니다.',
-            selected_model: 'router/test-model',
+            selected_model: 'auto',
           }),
         }),
       );

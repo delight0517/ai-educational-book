@@ -383,22 +383,11 @@ fn save_tutor_db(root: &Path, db: &TutorDatabase) -> Result<(), String> {
 }
 
 pub fn select_best_model_for_task(task_kind: &str, context_chars: usize) -> ModelRouteDecision {
-    match task_kind {
-        "youtube_deep_analysis" if context_chars > 12000 => ModelRouteDecision {
-            model_id: "gemini-2.5-pro".to_string(),
-            provider: "google".to_string(),
-            reason: "Long YouTube transcript (>12k chars): deep reasoning model selected".to_string(),
-        },
-        "quiz_synthesis" => ModelRouteDecision {
-            model_id: "gemini-2.5-flash".to_string(),
-            provider: "google".to_string(),
-            reason: "Fast structured quiz & vocabulary extraction".to_string(),
-        },
-        _ => ModelRouteDecision {
-            model_id: "gemini-2.5-flash".to_string(),
-            provider: "google".to_string(),
-            reason: "Balanced latency & cost for interactive AI teacher chat".to_string(),
-        },
+    let _ = (task_kind, context_chars);
+    ModelRouteDecision {
+        model_id: "auto".to_string(),
+        provider: "ai-account-router".to_string(),
+        reason: "Auto Router priority routing uses the highest-priority eligible profile and its configured model.".to_string(),
     }
 }
 

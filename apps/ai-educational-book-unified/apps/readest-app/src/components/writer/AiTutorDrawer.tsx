@@ -650,7 +650,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: activeTutor.selected_model || 'codex-app-server/auto',
+          model: 'auto',
           messages: [
             {
               role: 'system',
