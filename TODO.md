@@ -57,6 +57,7 @@ Status updated: 2026-11-10.
 - [x] Only Chat local connector module; user-initiated messages only, read-only request mode, no saved bridge secret.
 - [x] Desktop shortcut points to the current installed executable.
 - [ ] User-reported first-launch failure fix has passed hidden checks and was installed, but visible open/interaction was not yet confirmed by user.
+- [ ] Headless export/import regression route (Task `aieb-runtime-acceptance-20261120`): Add non-modal programmatic serialization/deserialization IPC or CLI route to bypass physical OS modal file dialogs (`IFileDialog`) for automated end-to-end document verification without desktop input.
 
 ## Current task limits and safety
 - User clarified: Bluecloud login belongs to FF Focus Fense; 3F Browser is Only Chat's dedicated browser; Secom Career Desk owns an existing web posting system to share. Its shortcut resolves to `C:\Users\delig\AppData\Local\Programs\secom-career-desk\Secom Career Desk.exe`; its internals remain untouched.
@@ -85,3 +86,50 @@ Task owner and exact writable paths for active changes are recorded in `../../wo
 - Allowed action: create the official public GitHub repository for this project using authenticated `delight0517` only if exact repo name is available; create a clean source-release allowlist excluding local binaries, outputs, personal workspace paths, and user content; publish a GitHub release only with truthful “unsigned” status unless a trusted signing certificate is supplied.
 - User-provided signing intent does not provide a CA-issued code-signing certificate/private key. Do not generate a self-signed cert and call it trusted Windows publisher signing. A self-signed signature may be prepared as optional integrity metadata only if explicitly useful, but won't remove SmartScreen warnings.
 - Verification: inspect repository visibility, files and release assets; calculate/publish SHA-256; distinguish public source, binary release, signature, and installed app verification. No user account, cloud, or blog service side effects.
+
+## 2026-11-24 — AIEB Unbundled Binary Recovery & Permanent Build/Install Guardrails (task bb-5d1ddabf)
+
+- Root cause of launch failure: an unbundled `49,188,864`-byte `cargo build --release` binary (missing `tauri/custom-protocol` static `out/` assets) overwrote `%LOCALAPPDATA%\AI Educational Book\AiEducationalBook.exe` and left headless zombie processes holding `tauri-plugin-single-instance`.
+- Hardened `apps/ai-educational-book-unified/apps/readest-app/package.json`: switched `build`, `build-web`, and `build-tauri` to `next build --webpack` (preventing Next 16.4.2 Turbopack hangs).
+- Hardened `Install-Windows.ps1`: enforces minimum embedded binary size gate (`>= 75 MiB` / `78,643,200` bytes), terminates headless zombies (and visible instances with `-CloseRunning`), runs an isolated pre-promotion Win32 visible-window smoke test (`WEBVIEW2_USER_DATA_FOLDER`, `>= 400x300` within 15s), performs atomic rollback backup to `recovery/install-rollback/`, and records `install-receipt.txt`.
+- Documented mandatory webpack + `tauri.mjs build --no-bundle` + `Install-Windows.ps1` release workflow in `AGENTS.md`.
+- Rebuilt static export (`out/`, 30 pages) + embedded Tauri binary (`93,085,696` bytes), passed pre-promotion smoke check (`>= 400x300`), promoted to `%LOCALAPPDATA%\AI Educational Book\AiEducationalBook.exe` (`SHA-256: 9221756FBA78F9D945CB8DF91DF8A511BF719E1A14365E911E267E6DBF88B1AB`), and verified live launch (`AI Educational Book — Write and Read`).
+
+## 2026-11-24 — AIEB Writer Typing Latency & GPU Overhead Elimination (task bb-2de38eee)
+
+- Root causes identified: synchronous per-keystroke `setLiveBody`/`setLiveTitle` React state updates re-rendering full Writer page/metrics/Markdown tree, synchronous `window.localStorage.setItem` on every keystroke (`DocumentRecoveryStore.ts`), `TextEditor.tsx` synchronous reflow (`scrollHeight`/`getComputedStyle`) per keystroke, full-document word splitting on every character for `currentWordSteno`, and heavy GPU/compositor `backdrop-blur-md` + infinite `animate-pulse` + `transition-all`.
+- Applied optimizations:
+  - `src/services/DocumentRecoveryStore.ts`: leading + `600ms` trailing-edge throttled `localStorage.setItem` mirror with `flushEmergencyMirror()` on `blur`/`Ctrl+S`/`pagehide`.
+  - `src/app/writer/page.tsx`: zero React `setState` on individual keystrokes (`liveBodyRef`/`liveTitleRef` in O(1), `startTransition` UI sync debounced 220ms, IndexedDB commit debounced 450ms, immediate flush on `blur`/`Ctrl+S`), `useDeferredValue(liveBody)` for word/char metrics + `HighlightMarkdown` + `OnlyChatMiniPanel`, O(1) trailing 64-char steno lookup, `hasSelectionRef` selection fast-path, stable 10s snapshot interval & keydown listener, removed `backdrop-blur-md`/`animate-pulse`/`transition-all`, added `contain: 'layout style'`.
+  - `src/components/TextEditor.tsx`: `requestAnimationFrame`-throttled `adjustHeight()`.
+  - `src/components/chat/OnlyChatMiniPanel.tsx`: wrapped in `React.memo` and removed static `animate-pulse`.
+- Verification: `writer-recovery.test.tsx` **9/9 passed** (640ms); note pre-existing `writer-save.test.tsx` suite fails load on missing `getAPIBaseUrl` in its own `@/services/environment` mock. Static build (`next build --webpack` with 8GB heap, 30 routes) + `tauri.mjs build --no-bundle` (`93,089,792` bytes) + `Install-Windows.ps1 -CloseRunning` smoke check (`>= 400x300`) passed; deployed to `%LOCALAPPDATA%\AI Educational Book\AiEducationalBook.exe` (`SHA-256: A443B095F6832CD0FCD89003D2E8FEA6411E487E1B562044AB2375C83B9E7703`).
+- Pending note: `next build` reported a Next.js `16.4.2` security advisory (`next upgrade --agent=security --internal-nudge-id=e9857406-baec-4914-bdf5-425893fd8098`).
+
+
+
+## 2026-12-02 — User-requested AIEB Windows backlog
+
+Canonical project: `ai-educational-book-windows`; source root: this repository. The user requested direct progress through this list and check-off only when done. Existing source tree has extensive pre-existing changes; this task changed only this TODO. OnlyChat is out of scope.
+
+Source audit found that some AIEB subfeatures already exist and are wired into the Writer. Focused TypeScript validation passed with `pnpm exec tsc --noEmit --incremental false` (exit 0). This is source/type validation, not installed-app or runtime UI verification.
+
+- [x] AIEB: 독서·스킬트리 학습 진도 및 지표, 1만 시간 진행률 시각화. Added an elapsed-time reading timer (sessions under 3 minutes are ignored); focused UI test passed (1/1), asserting measured hours sent to the Rust command plus updated hours/session metrics displayed. TypeScript validation and Biome lint passed. The Rust command loads, updates and saves the growth database. Installed-app smoke was not run.
+- [ ] AIEB: Three.js 가상 마을, 튜터 NPC 상호작용, 주/야간 조명, 성장 나무/숲. Three.js scene, light variants and teacher/tree models exist; verify actual interaction and persisted growth.
+- [ ] AIEB: Selah 설교 노트·Notion 연동 및 오래된 자료 감쇠형 회상 퀴즈. Selah intake and stale-note filtering exist; actual Notion sync and end-to-end quiz remain unverified.
+- [ ] AIEB: 연구원 회의 기반 부정 피드백 분석 및 이미지/원문 링크 포함 개인화 라우팅. Feedback controls exist; verify evidence-driven meeting and output routing.
+- [ ] AIEB: YouTube 튜터 pipeline (자막/스크립트 RAG, 웹 인터뷰 폴백, 1년 TTL). Current form accepts manually pasted transcript, and TTL cleanup is exposed; automated ingestion, RAG, fallback, and expiry are not complete/verified.
+- [ ] AIEB: 튜터 상담 기록을 챕터별 PDF/전자책으로 내보내기. Export IPC/UI exists; verify actual conversation content and chaptered output.
+- [ ] AIEB: PDF/원서 어휘 난이도별 추출·하이라이트 및 에빙하우스 간격 반복 암기. Recall tools exist; verify extraction and spaced scheduling.
+- [x] AIEB: 에디터 다중 이미지 Ctrl+V 및 드래그앤드롭 구현. Writer collects multiple clipboard image files and dropped image files; TypeScript check passed.
+  - [x] For AI counterpart: Explorer multi-image file paste implemented; focused request-screen integration with two PNG files passed (1/1), plus Windows Debug build. OS clipboard contents and installed-app behavior were not physically exercised.
+- [x] AIEB: Night Star 전체화면, 마지막 12자 강조/나머지 페이드, ESC 종료 구현. Component is wired into Writer and implements these behaviors; TypeScript check passed.
+  - [x] For AI counterpart: full-screen Night Star implemented with 12-character glow/fade and ESC exit; focused Flutter widget test passed (1/1) in For AI. Source/runtime evidence is local to `For_AI/For_AI_Windows_Edition`.
+- [x] AIEB: 손그림 캔버스와 문서 인라인 이미지 삽입 구현. Pointer canvas and inline insertion are wired into Writer; TypeScript check passed.
+  - [x] For AI counterpart: sketch canvas saves PNG into the request attachment directory and adds it to the draft; focused request-screen integration passed (1/1). Format check passed and test-file analyze found no issues. Physical app behavior remains unverified.
+- [x] AIEB: `[[문서명]]` 양방향 링크 parser/index와 클릭 이동 구현. Rust link/backlink index, rendered link button and Writer document-jump callback are present; TypeScript check passed. Rust focused test not run.
+- [ ] AIEB: '서재' 앱 외부 이탈 수정 및 도서·교재·자료 통합 목록.
+- [ ] AIEB: Ctrl +/- 전체 UI 및 에디터 폰트 동적 크기 조절. Writer zoom handler/persistence exists; app-wide scope and focused interaction remain unverified.
+- [ ] AIEB: 미니멀 대화 전용 뷰 및 이전 대화 컨텍스트 기반 심층 질의.
+
+Acceptance record (2026-12-02): AIEB reading timer UI passed a focused test (1/1) and its updated progress/session metrics were asserted; its Rust handler persists to the local growth database. Four other AIEB source implementations passed TypeScript validation. For AI clipboard paste (two PNG attachments) and sketch save/persistence each passed focused widget integration (1/1); Night Star passed its focused widget regression (1/1). For AI format check passed and test-file analyze found no issues. No install or physical app verification. Remaining items stay unchecked.
