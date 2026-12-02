@@ -6,7 +6,7 @@ The root `AiEducationalBook.csproj` is a separate legacy WPF document round-trip
 
 ## Source and release versions
 
-- Unified app source version observed in `apps/ai-educational-book-unified/apps/readest-app/package.json`: `0.2.5`.
+- Unified app source version observed in `apps/ai-educational-book-unified/apps/readest-app/package.json`: `0.2.7` (the latest public ZIP remains `unified-0.2.6`).
 - Installed executable readback on 2026-12-03: `0.2.5`, Windows x64, 94,111,744 bytes.
 - Latest public GitHub release checked on 2026-12-03: `unified-0.2.6`. The local source and installed app are not assumed to match that release.
 
