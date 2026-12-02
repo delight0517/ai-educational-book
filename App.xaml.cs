@@ -10,6 +10,30 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var args = e.Args;
+        var roundTripIndex = Array.IndexOf(args, "--headless-roundtrip");
+        if (roundTripIndex >= 0)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var sourcePath = GetArgument(args, "--headless-source");
+            var outputPath = GetArgument(args, "--headless-output");
+            var reportPath = GetArgument(args, "--headless-report");
+            try
+            {
+                if (sourcePath is null || outputPath is null || reportPath is null)
+                    throw new ArgumentException("--headless-roundtrip requires --headless-source, --headless-output, and --headless-report.");
+                var report = HeadlessDocumentRoundTrip.Run(sourcePath, outputPath);
+                WriteReport(reportPath, report);
+                Shutdown(report.Passed ? 0 : 1);
+            }
+            catch (Exception ex)
+            {
+                if (reportPath is not null)
+                    WriteReport(reportPath, new { passed = false, error = ex.GetType().Name, message = ex.Message });
+                Shutdown(1);
+            }
+            return;
+        }
+
         var smokeIndex = Array.IndexOf(args, "--smoke-test");
         if (smokeIndex >= 0)
         {
@@ -21,16 +45,14 @@ public partial class App : Application
             {
                 window = new MainWindow();
                 var report = await window.RunSmokeChecksAsync(docxPath);
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                WriteReport(reportPath, report);
                 window.Close();
                 Shutdown(report.Passed ? 0 : 1);
             }
             catch (Exception ex)
             {
                 try { window?.Close(); } catch { }
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                File.WriteAllText(reportPath, JsonSerializer.Serialize(new { passed = false, error = ex.GetType().Name, message = ex.Message }, new JsonSerializerOptions { WriteIndented = true }));
+                WriteReport(reportPath, new { passed = false, error = ex.GetType().Name, message = ex.Message });
                 Shutdown(1);
             }
             return;
@@ -39,6 +61,13 @@ public partial class App : Application
         var main = new MainWindow();
         MainWindow = main;
         main.Show();
+    }
+
+    private static void WriteReport<T>(string reportPath, T report)
+    {
+        var fullPath = Path.GetFullPath(reportPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static string? GetArgument(string[] args, string name)
