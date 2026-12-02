@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows candidates
 
 on:
   push:
@@ -10,19 +10,80 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  legacy-wpf-roundtrip-helper:
+    name: Legacy WPF round-trip helper
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Build Release
+      - name: Build helper
         run: dotnet build AiEducationalBook.csproj -c Release
-      - name: Publish self-contained x64
+      - name: Publish helper x64
         run: dotnet publish AiEducationalBook.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/win-x64
-      - name: Upload candidate
+      - name: Upload legacy helper
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Educational-Book-win-x64-candidate
+          name: AI-Educational-Book-legacy-wpf-roundtrip-helper
           path: artifacts/win-x64/AiEducationalBook.exe
+
+  tauri-windows-candidate:
+    name: Unified Tauri Windows candidate (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/ai-educational-book-unified/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install workspace dependencies
+        working-directory: apps/ai-educational-book-unified
+        run: pnpm install --frozen-lockfile
+      - name: Prepare private Tauri build environment
+        shell: pwsh
+        env:
+          AIEB_TAURI_BUILD_ENV: ${{ secrets.AIEB_TAURI_BUILD_ENV }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:AIEB_TAURI_BUILD_ENV)) {
+            throw 'Configure the repository Actions secret AIEB_TAURI_BUILD_ENV before dispatching a Tauri candidate build.'
+          }
+          $envFile = Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/apps/readest-app/.env.tauri'
+          [System.IO.File]::WriteAllText($envFile, $env:AIEB_TAURI_BUILD_ENV, [System.Text.UTF8Encoding]::new($false))
+      - name: Build static frontend
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: node node_modules/dotenv-cli/cli.js -e .env.tauri -- node node_modules/next/dist/bin/next build --webpack
+      - name: Build embedded Tauri executable
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target'
+          node scripts/tauri.mjs build --no-bundle --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Check embedded frontend and write checksum
+        shell: pwsh
+        run: |
+          $candidate = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target/release/AiEducationalBook.exe'
+          if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            throw 'Tauri candidate executable was not produced.'
+          }
+          $item = Get-Item -LiteralPath $candidate
+          if ($item.Length -lt 78643200) {
+            throw "Tauri candidate is $($item.Length) bytes; expected at least 78643200 bytes with embedded frontend."
+          }
+          New-Item -ItemType Directory -Force -Path 'artifacts/tauri-windows-x64' | Out-Null
+          Copy-Item -LiteralPath $candidate -Destination 'artifacts/tauri-windows-x64/AiEducationalBook.exe'
+          $hash = (Get-FileHash -LiteralPath 'artifacts/tauri-windows-x64/AiEducationalBook.exe' -Algorithm SHA256).Hash
+          [System.IO.File]::WriteAllText('artifacts/tauri-windows-x64/SHA256.txt', "$hash  AiEducationalBook.exe`n", [System.Text.UTF8Encoding]::new($false))
+      - name: Upload Tauri candidate only
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Educational-Book-tauri-windows-x64-candidate
+          path: artifacts/tauri-windows-x64/*

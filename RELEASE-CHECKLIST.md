@@ -5,7 +5,7 @@
 - [ ] Reconcile mixed source licensing: root LICENSE is MIT; the unified Readest/Tauri source includes an AGPL-3.0 LICENSE. Confirm applicable terms and include required license materials.
 - [ ] Review the exact bundled source/runtime notices and transitive licenses; generate a release-specific SBOM.
 - [ ] Remove local paths, private book content, credentials, generated build files, and user-specific artifacts from version control.
-- [ ] Add CI for the canonical Tauri/Readest Windows app and reproducible packaging; the current workflow only builds the root WPF helper.
+- [ ] Run and verify the manual Tauri/Readest Windows candidate job; it now builds the executable and checksum when `AIEB_TAURI_BUILD_ENV` is configured. Add reproducible packaging and clean-install verification before checking this item.
 - [ ] Keep a separate clean build/test job for the legacy WPF headless round-trip utility.
 - [ ] Obtain a CA-issued trusted code-signing certificate; current EXE/installer signatures are self-signed and untrusted by default.
 - [ ] Test install, upgrade, rollback, and uninstall on a clean Windows account while preserving user data.
