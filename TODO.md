@@ -129,7 +129,7 @@ Source audit found that some AIEB subfeatures already exist and are wired into t
   - [x] For AI counterpart: sketch canvas saves PNG into the request attachment directory and adds it to the draft; focused request-screen integration passed (1/1). Format check passed and test-file analyze found no issues. Physical app behavior remains unverified.
 - [x] AIEB: `[[문서명]]` 양방향 링크 parser/index와 클릭 이동 구현. Rust link/backlink index, rendered link button and Writer document-jump callback are present; TypeScript check passed. Rust focused test not run.
 - [ ] AIEB: '서재' 앱 외부 이탈 수정 및 도서·교재·자료 통합 목록.
-- [ ] AIEB: Ctrl +/- 전체 UI 및 에디터 폰트 동적 크기 조절. Writer zoom handler/persistence exists; app-wide scope and focused interaction remain unverified.
+- [x] AIEB: Ctrl +/- 전체 UI 및 에디터 폰트 동적 크기 조절. Root UI scale persists 70–200%; Ctrl+/Ctrl− changes app-wide rem-based UI and Ctrl+0 resets it. Writer's existing editor font zoom also responds to these shortcuts. Focused scale/persistence/clamp/reset tests passed 2/2; Biome and TypeScript passed. Installed-app runtime smoke not run.
 - [ ] AIEB: 미니멀 대화 전용 뷰 및 이전 대화 컨텍스트 기반 심층 질의.
 
 Acceptance record (2026-12-02): AIEB reading timer UI passed a focused test (1/1) and its updated progress/session metrics were asserted; its Rust handler persists to the local growth database. Four other AIEB source implementations passed TypeScript validation. For AI clipboard paste (two PNG attachments) and sketch save/persistence each passed focused widget integration (1/1); Night Star passed its focused widget regression (1/1). For AI format check passed and test-file analyze found no issues. No install or physical app verification. Remaining items stay unchecked.
@@ -145,5 +145,3 @@ Tutor generation slice (2026-12-02): the fabricated response was replaced by a u
 Tutor-book export slice (2026-12-02): export output now has one chapter per student question with the corresponding teacher answer and preserves the transcript/video source. UI test confirms export IPC result reaches Writer book creation; UI suite passed 2/2, TypeScript and Biome passed. Rust formatter test passed (1/1) in debug profile; no installed/PDF export smoke.
 
 Vocabulary/recall progress (2026-12-02): added a PDF import flow using DocumentLoader text layers, approximate Word Lens frequency-rank tiers, selection/save to Learning entries, and a due-word review using persisted SM-2. Focused importer/review/extraction tests passed 5/5; the combined vocabulary suite passed 39/39, with Biome and TypeScript clean. Real PDF parsing and highlighting anchored inside the uploaded PDF remain unverified; TODO stays open.
-
-
