@@ -1,8 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, saveFile, routeModality } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  saveFile: vi.fn(),
+  routeModality: { value: 'visual_diagram' },
+}));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('@/context/EnvContext', () => ({ useEnv: () => ({ appService: { saveFile } }) }));
 
 import AiTutorDrawer, { type TutorProfile } from './AiTutorDrawer';
 
@@ -10,11 +15,12 @@ const tutor: TutorProfile = {
   id: 'tutor-1',
   name: '파인만',
   subject: '물리학',
-  avatar: '🧑‍🏫',
+  avatar: '🧑',
   youtube_url: 'https://www.youtube.com/watch?v=lesson-1',
   youtube_title: '경사 하강법 강의',
   transcript:
     '강의 개요입니다.\n\n경사 하강법은 가중치를 조금씩 조정해 손실을 줄입니다.\n\n관계없는 다른 주제입니다.',
+  transcript_index: [],
   persona_prompt: '친절한 물리학 선생님으로 답합니다.',
   selected_model: 'router/test-model',
   created_unix: 1,
@@ -27,9 +33,15 @@ describe('AiTutorDrawer', () => {
 
   beforeEach(() => {
     invoke.mockReset();
+    tutor.transcript_index = [];
+    tutor.youtube_url = 'https://www.youtube.com/watch?v=lesson-1';
+    saveFile.mockReset();
+    saveFile.mockResolvedValue(true);
+    routeModality.value = 'visual_diagram';
     invoke.mockImplementation(
       async (command: string, args?: { role?: string; content?: string }) => {
         if (command === 'studio_list_tutor_profiles') return [tutor];
+        if (command === 'growth_get_state') return { active_modality: routeModality.value };
         if (command === 'studio_get_parity_report') {
           return {
             current_os: 'windows',
@@ -69,11 +81,37 @@ describe('AiTutorDrawer', () => {
     vi.unstubAllGlobals();
   });
 
-  it('asks the selected local Router model with retrieved transcript context and saves its answer', async () => {
+  it('uses the persisted transcript index to retrieve relevant context for the selected Router model', async () => {
+    const indexEntry = (text: string) => {
+      const offset = tutor.transcript.indexOf(text);
+      const startChar = Array.from(tutor.transcript.slice(0, offset)).length;
+      const terms = Array.from(
+        new Set(
+          text
+            .toLowerCase()
+            .split(/[^a-z0-9가-힣]+/i)
+            .filter((term) => Array.from(term).length >= 2),
+        ),
+      );
+      return {
+        start_char: startChar,
+        end_char: startChar + Array.from(text).length,
+        terms,
+      };
+    };
+    tutor.transcript_index = [
+      indexEntry('강의 개요입니다.'),
+      indexEntry('경사 하강법은 가중치를 조금씩 조정해 손실을 줄입니다.'),
+      indexEntry('관계없는 다른 주제입니다.'),
+    ];
     render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
 
     expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText('파인만 선생님에게 질문하기...'), {
+    expect(screen.getByRole('link', { name: '원문 영상 열기' })).toHaveProperty(
+      'href',
+      tutor.youtube_url,
+    );
+    fireEvent.change(screen.getByPlaceholderText('파인만에게 질문하기...'), {
       target: { value: '경사 하강법은 손실을 어떻게 줄이나요?' },
     });
     fireEvent.click(screen.getByRole('button', { name: '전송' }));
@@ -103,11 +141,57 @@ describe('AiTutorDrawer', () => {
     expect(request.messages[0].content).toContain(
       '경사 하강법은 가중치를 조금씩 조정해 손실을 줄입니다.',
     );
+    expect(request.messages[0].content).not.toContain('관계없는 다른 주제입니다.');
     expect(request.messages[0].content).toContain(tutor.youtube_url);
+    expect(request.messages[0].content).toContain('Mermaid diagram');
+    expect(request.messages[0].content).toContain('never invent image or source links');
     expect(request.messages).toContainEqual({
       role: 'assistant',
       content: '강의 내용을 불러왔습니다.',
     });
+  });
+
+  it.each([
+    ['real_life_roleplay', 'real-life roleplay'],
+    ['socratic_dialogue', 'Teach Socratically'],
+    ['story_metaphor', 'analogy or story'],
+  ])('routes the %s researcher mode into the Tutor prompt', async (modality, expectedGuidance) => {
+    routeModality.value = modality;
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('파인만에게 질문하기...'), {
+      target: { value: '경사 하강법의 핵심을 설명해 주세요.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '전송' }));
+
+    await waitFor(() => expect(routerFetch).toHaveBeenCalled());
+    const request = JSON.parse(routerFetch.mock.calls[0]![1]!.body as string);
+    expect(request.messages[0].content).toContain(expectedGuidance);
+  });
+
+  it('does not render a source link for non-YouTube or insecure URLs', async () => {
+    tutor.youtube_url = 'javascript:alert(1)';
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '원문 영상 열기' })).toBeNull();
+  });
+
+  it('saves the chapter-formatted tutor conversation as an EPUB file', async () => {
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'EPUB 저장' }));
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('studio_export_tutor_book', { tutorId: 'tutor-1' });
+      expect(saveFile).toHaveBeenCalledWith(
+        '파인만 — 물리학 노트북.epub',
+        expect.any(ArrayBuffer),
+        { mimeType: 'application/epub+zip' },
+      );
+    });
+    expect(await screen.findByText('대화 챕터를 EPUB 파일로 저장했습니다.')).toBeTruthy();
   });
 
   it('exports the saved tutor conversation into a new book document', async () => {

@@ -239,6 +239,77 @@ describe('NotionClient target resolution', () => {
   });
 });
 
+describe('NotionClient recall pages', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.mocked(isTauriAppPlatform).mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+  test('loads only recent page text, title and source URL from the configured database', async () => {
+    const recentTime = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    const oldTime = new Date(Date.now() - 90 * 86_400_000).toISOString();
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({}, 404))
+      .mockResolvedValueOnce(jsonResponse({ data_sources: [{ id: 'recent-source' }] }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          results: [
+            {
+              id: 'recent-page',
+              url: 'https://www.notion.so/recent-page',
+              last_edited_time: recentTime,
+              properties: { Name: { type: 'title', title: [{ plain_text: '경청 노트' }] } },
+            },
+            {
+              id: 'old-page',
+              url: 'https://www.notion.so/old-page',
+              last_edited_time: oldTime,
+              properties: { Name: { type: 'title', title: [{ plain_text: '오래된 노트' }] } },
+            },
+          ],
+          has_more: true,
+          next_cursor: 'older',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          results: [
+            {
+              type: 'paragraph',
+              paragraph: { rich_text: [{ plain_text: '상대의 말을 끊지 말고 끝까지 듣는다.' }] },
+            },
+          ],
+          has_more: false,
+        }),
+      );
+
+    const pages = await new NotionClient(makeSettings()).fetchRecentRecallPages(30);
+
+    expect(pages).toEqual([
+      {
+        id: 'recent-page',
+        title: '경청 노트',
+        body: '상대의 말을 끊지 말고 끝까지 듣는다.',
+        updatedAt: recentTime,
+        url: 'https://www.notion.so/recent-page',
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const queryRequest = fetchMock.mock.calls[2]?.[1] as RequestInit;
+    expect(JSON.parse(String(queryRequest.body))).toMatchObject({
+      page_size: 100,
+      sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
+    });
+  });
+});
+
 describe('NotionClient note sync', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 

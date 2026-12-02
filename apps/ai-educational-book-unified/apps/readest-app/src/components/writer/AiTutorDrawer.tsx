@@ -2,11 +2,19 @@
 
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { buildTutorEpub } from '@/services/tutorEpubExport';
+import { useEnv } from '@/context/EnvContext';
 
 export interface TutorMessage {
   role: string;
   content: string;
   created_unix: number;
+}
+
+export interface TutorTranscriptIndexEntry {
+  start_char: number;
+  end_char: number;
+  terms: string[];
 }
 
 export interface TutorProfile {
@@ -17,6 +25,7 @@ export interface TutorProfile {
   youtube_url: string;
   youtube_title: string;
   transcript: string;
+  transcript_index?: TutorTranscriptIndexEntry[];
   persona_prompt: string;
   selected_model: string;
   created_unix: number;
@@ -32,28 +41,102 @@ interface ParityReport {
   features: Array<{ id: string; label: string; implemented_in_rust: boolean }>;
 }
 
+function normalizeTutorTerms(text: string): string[] {
+  return Array.from(
+    new Set(
+      text
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu)
+        ?.filter((term) => Array.from(term).length >= 2) ?? [],
+    ),
+  );
+}
+
+function buildFallbackTranscriptIndex(transcript: string): TutorTranscriptIndexEntry[] {
+  const parts = transcript
+    .split(/[\r\n]+|(?<=[.!?。！？])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  let searchFrom = 0;
+  return parts.flatMap((text) => {
+    const start = transcript.indexOf(text, searchFrom);
+    if (start < 0) return [];
+    searchFrom = start + text.length;
+    const startChar = Array.from(transcript.slice(0, start)).length;
+    return [
+      {
+        start_char: startChar,
+        end_char: startChar + Array.from(text).length,
+        terms: normalizeTutorTerms(text),
+      },
+    ];
+  });
+}
+
+function retrieveTranscriptExcerpts(tutor: TutorProfile, query: string): string {
+  const entries = tutor.transcript_index?.length
+    ? tutor.transcript_index
+    : buildFallbackTranscriptIndex(tutor.transcript);
+  const queryTerms = normalizeTutorTerms(query);
+  if (entries.length === 0 || queryTerms.length === 0) return '';
+
+  const documentFrequency = new Map<string, number>();
+  for (const entry of entries) {
+    for (const term of new Set(entry.terms)) {
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    }
+  }
+
+  const transcriptChars = Array.from(tutor.transcript);
+  return entries
+    .map((entry, index) => {
+      const terms = new Set(entry.terms);
+      const score = queryTerms.reduce((total, term) => {
+        if (!terms.has(term)) return total;
+        const frequency = documentFrequency.get(term) ?? 0;
+        return total + Math.log(1 + (entries.length - frequency + 0.5) / (frequency + 0.5));
+      }, 0);
+      return { entry, index, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, 6)
+    .map(({ entry }) => transcriptChars.slice(entry.start_char, entry.end_char).join(''))
+    .join('\n')
+    .slice(0, 6000);
+}
+
+function getSafeYoutubeSourceUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl);
+    const host = url.hostname.toLowerCase();
+    const isYoutubeHost = host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
+    return url.protocol === 'https:' && isYoutubeHost ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 interface AiTutorDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   onExportAsBook: (title: string, markdown: string) => void;
 }
 
-export default function AiTutorDrawer({
-  isOpen,
-  onClose,
-  onExportAsBook,
-}: AiTutorDrawerProps) {
+export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTutorDrawerProps) {
   const [profiles, setProfiles] = useState<TutorProfile[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [parity, setParity] = useState<ParityReport | null>(null);
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
-  const [avatar, setAvatar] = useState('🧑‍🏫');
+  const [avatar, setAvatar] = useState('🧑');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeTitle, setYoutubeTitle] = useState('');
   const [transcript, setTranscript] = useState('');
   const [question, setQuestion] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [focusChat, setFocusChat] = useState(false);
+  const { appService } = useEnv();
 
   const loadData = async () => {
     try {
@@ -85,16 +168,19 @@ export default function AiTutorDrawer({
     e.preventDefault();
     if (!name.trim()) return;
     try {
-      const route = await invoke<{ model_id: string; reason: string }>('studio_select_best_tutor_model', {
-        taskKind: 'youtube_deep_analysis',
-        contextChars: transcript.length,
-      });
+      const route = await invoke<{ model_id: string; reason: string }>(
+        'studio_select_best_tutor_model',
+        {
+          taskKind: 'youtube_deep_analysis',
+          contextChars: transcript.length,
+        },
+      );
       const created = await invoke<TutorProfile>('studio_save_tutor_profile', {
         profile: {
           id: `tutor_${Date.now()}`,
           name: name.trim(),
           subject: subject.trim() || '일반 학습',
-          avatar: avatar.trim() || '🧑‍🏫',
+          avatar: avatar.trim() || '🧑',
           youtube_url: youtubeUrl.trim(),
           youtube_title: youtubeTitle.trim(),
           transcript: transcript.trim(),
@@ -130,28 +216,29 @@ export default function AiTutorDrawer({
         content: q,
       });
 
-      const transcriptParts = activeTutor.transcript
-        .split(/[\r\n]+|(?<=[.!?。！？])\s+/)
-        .map((part) => part.trim())
-        .filter(Boolean);
-      const queryTerms = q.toLocaleLowerCase().split(/\s+/).filter((term) => term.length >= 2);
-      const retrievedTranscript = transcriptParts
-        .map((text, index) => ({
-          text,
-          index,
-          score: queryTerms.reduce(
-            (score, term) => score + (text.toLocaleLowerCase().includes(term) ? 1 : 0),
-            0,
-          ),
-        }))
-        .sort((a, b) => b.score - a.score || a.index - b.index)
-        .filter((part) => part.score > 0)
-        .slice(0, 6)
-        .map((part) => part.text)
-        .join('\n')
-        .slice(0, 6000);
+      const retrievedTranscript = retrieveTranscriptExcerpts(activeTutor, q);
+      const growthState = await invoke<{ active_modality?: string }>('growth_get_state').catch(
+        () => null,
+      );
+      const modalityGuidance: Record<string, string> = {
+        visual_diagram:
+          'Use a visual teaching route: when it clarifies the lesson, include a concise Mermaid diagram or structured visual outline. Ground it in the supplied lesson and cite only the provided source URL; never invent image or source links.',
+        real_life_roleplay:
+          'Use a short real-life roleplay with distinct speaker turns, then give one concrete practice prompt.',
+        socratic_dialogue:
+          'Teach Socratically: ask one focused question, explain the reasoning step by step, and check understanding.',
+        story_metaphor:
+          'Explain through a brief memorable analogy or story, then connect each part back to the source concept.',
+      };
+      const personalizedGuidance =
+        modalityGuidance[growthState?.active_modality ?? ''] ??
+        'Use a clear, balanced teaching style.';
+
       const sourceContext = activeTutor.transcript
-        ? '\n\nVideo source: ' + activeTutor.youtube_title + ' ' + activeTutor.youtube_url +
+        ? '\n\nVideo source: ' +
+          activeTutor.youtube_title +
+          ' ' +
+          activeTutor.youtube_url +
           '\nRetrieved transcript excerpts:\n' +
           (retrievedTranscript || activeTutor.transcript.slice(0, 6000))
         : '';
@@ -173,7 +260,9 @@ export default function AiTutorDrawer({
               role: 'system',
               content:
                 activeTutor.persona_prompt +
-                '\nAnswer as a helpful tutor. Ground claims in the provided transcript and cite the video URL when relevant.' +
+                '\n' +
+                personalizedGuidance +
+                '\nGround claims in the provided transcript and cite the video URL when relevant.' +
                 sourceContext,
             },
             ...history,
@@ -214,10 +303,39 @@ export default function AiTutorDrawer({
     }
   };
 
+  const handleExportEpub = async () => {
+    if (!activeTutor) return;
+    try {
+      if (!appService) throw new Error('파일 저장 서비스가 준비되지 않았습니다.');
+      const markdown = await invoke<string>('studio_export_tutor_book', {
+        tutorId: activeTutor.id,
+      });
+      const title = `${activeTutor.name} — ${activeTutor.subject} 노트북`;
+      const filename = `${title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 80) || 'tutor-notebook'}.epub`;
+      const bytes = buildTutorEpub(title, markdown);
+      const content = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength,
+      ) as ArrayBuffer;
+      const saved = await appService.saveFile(filename, content, {
+        mimeType: 'application/epub+zip',
+      });
+      setStatusMsg(
+        saved ? '대화 챕터를 EPUB 파일로 저장했습니다.' : 'EPUB 저장이 완료되지 않았습니다.',
+      );
+    } catch (err) {
+      setStatusMsg(`EPUB 내보내기 오류: ${String(err)}`);
+    }
+  };
+
   const handlePruneTtl = async () => {
     try {
-      const res = await invoke<{ removed_count: number; remaining_count: number }>('studio_prune_expired_tutor_notes');
-      setStatusMsg(`1년(365일) 미사용 DB 정리 완료: ${res.removed_count}건 삭제, ${res.remaining_count}건 유지`);
+      const res = await invoke<{ removed_count: number; remaining_count: number }>(
+        'studio_prune_expired_tutor_notes',
+      );
+      setStatusMsg(
+        `1년(365일) 미사용 DB 정리 완료: ${res.removed_count}건 삭제, ${res.remaining_count}건 유지`,
+      );
       void loadData();
     } catch (err) {
       setStatusMsg(`정리 오류: ${String(err)}`);
@@ -225,128 +343,190 @@ export default function AiTutorDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex justify-end bg-black/50 backdrop-blur-sm">
-      <div className="flex h-full w-full max-w-2xl flex-col border-l border-base-300 bg-base-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-base-300 px-5 py-3">
+    <div
+      className={`fixed inset-0 z-[110] flex ${focusChat ? 'justify-center' : 'justify-end'} bg-black/50 backdrop-blur-sm`}
+    >
+      <div
+        className={`flex h-full w-full ${focusChat ? 'max-w-none' : 'max-w-2xl'} flex-col border-l border-base-300 bg-base-100 shadow-2xl`}
+      >
+        <div className='flex items-center justify-between border-b border-base-300 px-5 py-3'>
           <div>
-            <h2 className="text-sm font-bold flex items-center gap-2">
-              <span>🎓 AI 선생님 & 유튜브 대본 DB</span>
+            <h2 className='text-sm font-bold flex items-center gap-2'>
+              <span>
+                {focusChat && activeTutor
+                  ? `${activeTutor.name}과의 대화`
+                  : '🎓 AI 선생님 & 유튜브 대본 DB'}
+              </span>
               {parity && (
-                <span className="badge badge-xs badge-success">
+                <span className='badge badge-xs badge-success'>
                   Rust {parity.current_os} · {parity.parity_status}
                 </span>
               )}
             </h2>
-            <p className="text-[11px] opacity-60">
-              유튜브 대본/인터뷰 DB(1년 미사용 자동 만료) · AI Router 모델 자동 선택 · 대화 책 내보내기
+            <p className='text-[11px] opacity-60'>
+              유튜브 대본/인터뷰 DB(1년 미사용 자동 만료) · AI Router 모델 자동 선택 · 대화 책
+              내보내기
             </p>
           </div>
-          <div className="flex items-center gap-1">
-            <button type="button" className="btn btn-xs btn-ghost" onClick={() => void handlePruneTtl()}>
+          <div className='flex items-center gap-1'>
+            {activeTutor && (
+              <button
+                type='button'
+                className='btn btn-xs btn-ghost'
+                aria-pressed={focusChat}
+                onClick={() => setFocusChat((current) => !current)}
+              >
+                {focusChat ? '기본 보기' : '대화 몰입 보기'}
+              </button>
+            )}
+            <button
+              type='button'
+              className='btn btn-xs btn-ghost'
+              onClick={() => void handlePruneTtl()}
+            >
               🧹 1년 TTL 정리
             </button>
-            <button type="button" className="btn btn-xs btn-ghost" onClick={onClose}>
+            <button type='button' className='btn btn-xs btn-ghost' onClick={onClose}>
               ✕
             </button>
           </div>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 md:grid-cols-5 overflow-hidden">
-          {/* Left: Teacher List & New Teacher Form */}
-          <div className="md:col-span-2 border-r border-base-300 overflow-y-auto p-3 space-y-3">
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-bold opacity-60">등록된 AI 선생님 ({profiles.length})</div>
-              {profiles.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setActiveId(p.id)}
-                  className={`w-full flex items-center gap-2 rounded-xl border p-2 text-left text-xs transition-all cursor-pointer ${
-                    p.id === activeId
-                      ? 'border-primary bg-primary/10 font-semibold'
-                      : 'border-base-300 hover:bg-base-200'
-                  }`}
-                >
-                  <span className="text-xl">{p.avatar}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate">{p.name}</div>
-                    <div className="truncate text-[10px] opacity-60">
-                      {p.subject} · {p.selected_model}
-                    </div>
+        <div
+          className={`grid flex-1 grid-cols-1 ${focusChat ? '' : 'md:grid-cols-5'} overflow-hidden`}
+        >
+          {!focusChat && (
+            <>
+              {/* Left: Teacher List & New Teacher Form */}
+              <div className='md:col-span-2 border-r border-base-300 overflow-y-auto p-3 space-y-3'>
+                <div className='space-y-1.5'>
+                  <div className='text-[11px] font-bold opacity-60'>
+                    등록된 AI 선생님 ({profiles.length})
                   </div>
-                </button>
-              ))}
-            </div>
-
-            <form onSubmit={(e) => void handleCreateTutor(e)} className="space-y-2 rounded-xl border border-base-300 bg-base-200/40 p-2.5 text-xs">
-              <div className="font-bold text-[11px]">+ 새 선생님 / 유튜브 DB 등록</div>
-              <div className="flex gap-1.5">
-                <input
-                  value={avatar}
-                  onChange={(e) => setAvatar(e.target.value)}
-                  className="input input-xs input-bordered w-12 text-center"
-                  placeholder="🧑‍🏫"
-                />
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="input input-xs input-bordered flex-1"
-                  placeholder="선생님 이름 (예: 파인만)"
-                />
-              </div>
-              <input
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="input input-xs input-bordered w-full"
-                placeholder="과목/분야 (예: 물리학, 영어)"
-              />
-              <input
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-                className="input input-xs input-bordered w-full"
-                placeholder="YouTube URL (선택)"
-              />
-              <input
-                value={youtubeTitle}
-                onChange={(e) => setYoutubeTitle(e.target.value)}
-                className="input input-xs input-bordered w-full"
-                placeholder="영상 제목 (선택)"
-              />
-              <textarea
-                value={transcript}
-                onChange={(e) => setTranscript(e.target.value)}
-                className="textarea textarea-xs textarea-bordered w-full h-20"
-                placeholder="유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)"
-              />
-              <button type="submit" className="btn btn-xs btn-primary w-full">
-                선생님 저장 (AI Router)
-              </button>
-            </form>
-          </div>
-
-          {/* Right: 1:1 Teacher Chat & Book Export */}
-          <div className="md:col-span-3 flex flex-col overflow-hidden p-3">
-            {activeTutor ? (
-              <>
-                <div className="mb-2 flex items-center justify-between rounded-xl border border-base-300 bg-base-200/40 px-3 py-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-2xl">{activeTutor.avatar}</span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">{activeTutor.name} · {activeTutor.subject}</div>
-                      <div className="text-[10px] opacity-60 truncate">
-                        모델: {activeTutor.selected_model} {activeTutor.youtube_title ? `· 📺 ${activeTutor.youtube_title}` : ''}
+                  {profiles.map((p) => (
+                    <button
+                      key={p.id}
+                      type='button'
+                      onClick={() => setActiveId(p.id)}
+                      className={`w-full flex items-center gap-2 rounded-xl border p-2 text-left text-xs transition-all cursor-pointer ${
+                        p.id === activeId
+                          ? 'border-primary bg-primary/10 font-semibold'
+                          : 'border-base-300 hover:bg-base-200'
+                      }`}
+                    >
+                      <span className='text-xl'>{p.avatar}</span>
+                      <div className='min-w-0 flex-1'>
+                        <div className='truncate'>{p.name}</div>
+                        <div className='truncate text-[10px] opacity-60'>
+                          {p.subject} · {p.selected_model}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  <button type="button" className="btn btn-xs btn-accent" onClick={() => void handleExportBook()}>
-                    📖 책으로 내보내기
-                  </button>
+                    </button>
+                  ))}
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                <form
+                  onSubmit={(e) => void handleCreateTutor(e)}
+                  className='space-y-2 rounded-xl border border-base-300 bg-base-200/40 p-2.5 text-xs'
+                >
+                  <div className='font-bold text-[11px]'>+ 새 선생님 / 유튜브 DB 등록</div>
+                  <div className='flex gap-1.5'>
+                    <input
+                      value={avatar}
+                      onChange={(e) => setAvatar(e.target.value)}
+                      className='input input-xs input-bordered w-12 text-center'
+                      placeholder='🧑'
+                    />
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className='input input-xs input-bordered flex-1'
+                      placeholder='선생님 이름 (예: 파인만)'
+                    />
+                  </div>
+                  <input
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    className='input input-xs input-bordered w-full'
+                    placeholder='과목/분야 (예: 물리학, 영어)'
+                  />
+                  <input
+                    value={youtubeUrl}
+                    onChange={(e) => setYoutubeUrl(e.target.value)}
+                    className='input input-xs input-bordered w-full'
+                    placeholder='YouTube URL (선택)'
+                  />
+                  <input
+                    value={youtubeTitle}
+                    onChange={(e) => setYoutubeTitle(e.target.value)}
+                    className='input input-xs input-bordered w-full'
+                    placeholder='영상 제목 (선택)'
+                  />
+                  <textarea
+                    value={transcript}
+                    onChange={(e) => setTranscript(e.target.value)}
+                    className='textarea textarea-xs textarea-bordered w-full h-20'
+                    placeholder='유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)'
+                  />
+                  <button type='submit' className='btn btn-xs btn-primary w-full'>
+                    선생님 저장 (AI Router)
+                  </button>
+                </form>
+              </div>
+            </>
+          )}{' '}
+          {/* Right: 1:1 Teacher Chat & Book Export */}
+          <div
+            className={`${focusChat ? 'md:col-span-5 p-6' : 'md:col-span-3 p-3'} flex flex-col overflow-hidden`}
+          >
+            {activeTutor ? (
+              <>
+                <div className='mb-2 flex items-center justify-between rounded-xl border border-base-300 bg-base-200/40 px-3 py-2'>
+                  <div className='flex items-center gap-2 min-w-0'>
+                    <span className='text-2xl'>{activeTutor.avatar}</span>
+                    <div className='min-w-0'>
+                      <div className='text-xs font-bold truncate'>
+                        {activeTutor.name} · {activeTutor.subject}
+                      </div>
+                      <div className='text-[10px] opacity-60 truncate'>
+                        모델: {activeTutor.selected_model}{' '}
+                        {activeTutor.youtube_title ? `· 📺 ${activeTutor.youtube_title}` : ''}
+                      </div>
+                      {getSafeYoutubeSourceUrl(activeTutor.youtube_url) && (
+                        <a
+                          href={getSafeYoutubeSourceUrl(activeTutor.youtube_url) ?? undefined}
+                          target='_blank'
+                          rel='noopener noreferrer'
+                          className='text-[10px] text-primary underline'
+                        >
+                          원문 영상 열기
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className='flex gap-1'>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-accent'
+                      onClick={() => void handleExportBook()}
+                    >
+                      📖 책으로 내보내기
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-outline'
+                      onClick={() => void handleExportEpub()}
+                    >
+                      EPUB 저장
+                    </button>
+                  </div>
+                </div>
+
+                <div className='flex-1 overflow-y-auto space-y-2 pr-1'>
                   {activeTutor.messages.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-base-300 p-4 text-center text-xs opacity-60">
-                      선생님에게 질문을 보내면 대본 DB를 참고해 답변하고, 대화 전체를 책으로 내보낼 수 있습니다.
+                    <div className='rounded-xl border border-dashed border-base-300 p-4 text-center text-xs opacity-60'>
+                      선생님에게 질문을 보내면 대본 DB를 참고해 답변하고, 대화 전체를 책으로 내보낼
+                      수 있습니다.
                     </div>
                   ) : (
                     activeTutor.messages.map((m, idx) => (
@@ -358,33 +538,33 @@ export default function AiTutorDrawer({
                             : 'mr-8 bg-base-200'
                         }`}
                       >
-                        <div className="text-[10px] opacity-70 mb-0.5">
+                        <div className='text-[10px] opacity-70 mb-0.5'>
                           {m.role === 'user' ? '나' : activeTutor.name}
                         </div>
-                        <div className="whitespace-pre-wrap">{m.content}</div>
+                        <div className='whitespace-pre-wrap'>{m.content}</div>
                       </div>
                     ))
                   )}
                 </div>
 
-                <form onSubmit={(e) => void handleSendQuestion(e)} className="mt-2 flex gap-2">
+                <form onSubmit={(e) => void handleSendQuestion(e)} className='mt-2 flex gap-2'>
                   <input
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
-                    placeholder={`${activeTutor.name} 선생님에게 질문하기...`}
-                    className="input input-sm input-bordered flex-1 text-xs"
+                    placeholder={`${activeTutor.name}에게 질문하기...`}
+                    className='input input-sm input-bordered flex-1 text-xs'
                   />
-                  <button type="submit" className="btn btn-sm btn-primary text-xs">
+                  <button type='submit' className='btn btn-sm btn-primary text-xs'>
                     전송
                   </button>
                 </form>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-xs opacity-60">
+              <div className='flex flex-1 items-center justify-center text-xs opacity-60'>
                 왼쪽에서 AI 선생님을 선택하거나 새로 등록하세요.
               </div>
             )}
-            {statusMsg && <div className="mt-2 text-[11px] text-info">{statusMsg}</div>}
+            {statusMsg && <div className='mt-2 text-[11px] text-info'>{statusMsg}</div>}
           </div>
         </div>
       </div>

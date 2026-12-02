@@ -98,6 +98,14 @@ interface NoteState {
   existing: NotionNoteMapping | null;
 }
 
+export interface NotionRecallPage {
+  id: string;
+  title: string;
+  body: string;
+  updatedAt: string;
+  url: string;
+}
+
 const MAX_RICH_TEXT_CONTENT_LENGTH = 2_000;
 const MAX_RICH_TEXT_ITEMS_PER_BLOCK = 20;
 const MAX_BLOCKS_PER_REQUEST = 100;
@@ -658,6 +666,101 @@ export class NotionClient {
         isNetworkError: true,
       };
     }
+  }
+
+  private async recallPageBody(pageId: string, maxChars: number): Promise<string> {
+    const chunks: string[] = [];
+    let cursor: string | null = null;
+    let length = 0;
+    do {
+      const query = `?page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`;
+      const response = await this.request(`/blocks/${pageId}/children${query}`);
+      if (!response.ok) throw new Error(await responseMessage(response));
+      const page = (await response.json()) as BlockChildrenResponse;
+      for (const block of page.results ?? []) {
+        const data = block[block.type] as
+          | { rich_text?: Array<{ plain_text?: string; text?: { content?: string } }> }
+          | undefined;
+        const text = (data?.rich_text ?? [])
+          .map((item) => item.plain_text ?? item.text?.content ?? '')
+          .join('');
+        if (!text) continue;
+        const remaining = maxChars - length;
+        if (remaining <= 0) return chunks.join('\n');
+        const excerpt = text.slice(0, remaining);
+        chunks.push(excerpt);
+        length += excerpt.length;
+        if (excerpt.length < text.length) return chunks.join('\n');
+      }
+      cursor = page.has_more ? (page.next_cursor ?? null) : null;
+    } while (cursor && length < maxChars);
+    return chunks.join('\n');
+  }
+
+  /** Read recent pages from the configured Notion data source for recall quizzes. */
+  async fetchRecentRecallPages(maxAgeDays: number, maxPages = 40): Promise<NotionRecallPage[]> {
+    if (!this.config.enabled || !this.token || !this.config.databaseId.trim()) return [];
+    const target = await this.resolveDataSourceId(this.config.databaseId);
+    if (!target.success) throw new Error(target.message);
+
+    const cutoff = Date.now() - Math.max(1, maxAgeDays) * 24 * 60 * 60 * 1000;
+    const pageLimit = Math.max(1, Math.min(100, Math.floor(maxPages)));
+    const collected: NotionRecallPage[] = [];
+    let cursor: string | null = null;
+    let reachedStalePage = false;
+    do {
+      const body = {
+        page_size: 100,
+        sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
+        ...(cursor ? { start_cursor: cursor } : {}),
+      };
+      const response = await this.request(`/data_sources/${target.dataSourceId}/query`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(await responseMessage(response));
+      const result = (await response.json()) as {
+        results?: Array<{
+          id?: string;
+          url?: string;
+          last_edited_time?: string;
+          properties?: Record<
+            string,
+            {
+              type?: string;
+              title?: Array<{ plain_text?: string; text?: { content?: string } }>;
+            }
+          >;
+        }>;
+        has_more?: boolean;
+        next_cursor?: string | null;
+      };
+      for (const page of result.results ?? []) {
+        const updatedAt = page.last_edited_time ?? '';
+        const updatedAtMs = Date.parse(updatedAt);
+        if (!Number.isFinite(updatedAtMs) || updatedAtMs < cutoff) {
+          reachedStalePage = true;
+          break;
+        }
+        if (!page.id) continue;
+        const titleProperty = Object.values(page.properties ?? {}).find(
+          (property) => property.type === 'title' || Array.isArray(property.title),
+        );
+        const title = (titleProperty?.title ?? [])
+          .map((item) => item.plain_text ?? item.text?.content ?? '')
+          .join('')
+          .trim();
+        const pageUrl = page.url ?? '';
+        if (!title || !pageUrl) continue;
+        const bodyText = await this.recallPageBody(page.id, 8_000);
+        if (!bodyText.trim()) continue;
+        collected.push({ id: page.id, title, body: bodyText, updatedAt, url: pageUrl });
+        if (collected.length >= pageLimit) break;
+      }
+      if (reachedStalePage || collected.length >= pageLimit) break;
+      cursor = result.has_more ? (result.next_cursor ?? null) : null;
+    } while (cursor);
+    return collected;
   }
 
   private titleProperty(title: string) {
