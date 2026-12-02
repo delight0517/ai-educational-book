@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { buildTutorEpub } from '@/services/tutorEpubExport';
+import { parseTutorFlowchart, TutorFlowDiagram } from './TutorFlowDiagram';
 import {
   clearYouTubeDataApiKey,
   hasYouTubeDataApiKey,
@@ -277,26 +278,34 @@ async function searchWikimediaImages(
 }
 
 function renderTutorMessageContent(content: string): React.ReactNode {
-  const parts = content.split(/(https:\/\/commons\.wikimedia\.org\/wiki\/[^\s]+)/g);
-  return parts.map((part, index) => {
-    if (!part.startsWith('https://commons.wikimedia.org/wiki/')) return part;
-    try {
-      const url = new URL(part);
-      if (url.protocol !== 'https:' || url.hostname !== 'commons.wikimedia.org') return part;
-      return (
-        <a
-          key={index}
-          href={url.toString()}
-          target='_blank'
-          rel='noopener noreferrer'
-          className='link'
-        >
-          {part}
-        </a>
-      );
-    } catch {
-      return part;
+  const chunks = content.split(/(```mermaid[^\n]*\n[\s\S]*?```)/gi);
+  return chunks.flatMap((chunk, chunkIndex) => {
+    const diagramMatch = /^\`\`\`mermaid[^\n]*\n([\s\S]*?)\`\`\`$/i.exec(chunk.trim());
+    const diagramSource = diagramMatch?.[1] ?? '';
+    if (diagramMatch && parseTutorFlowchart(diagramSource)) {
+      return <TutorFlowDiagram key={'diagram-' + chunkIndex} source={diagramSource} />;
     }
+    const parts = chunk.split(/(https:\/\/commons\.wikimedia\.org\/wiki\/[^\s]+)/g);
+    return parts.map((part, index) => {
+      if (!part.startsWith('https://commons.wikimedia.org/wiki/')) return part;
+      try {
+        const url = new URL(part);
+        if (url.protocol !== 'https:' || url.hostname !== 'commons.wikimedia.org') return part;
+        return (
+          <a
+            key={chunkIndex + '-' + index}
+            href={url.toString()}
+            target='_blank'
+            rel='noopener noreferrer'
+            className='link'
+          >
+            {part}
+          </a>
+        );
+      } catch {
+        return part;
+      }
+    });
   });
 }
 
@@ -577,7 +586,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
       );
       const modalityGuidance: Record<string, string> = {
         visual_diagram:
-          'Use a visual teaching route: when it clarifies the lesson, include a concise Mermaid diagram or structured visual outline. Ground it in the supplied lesson and cite only the provided source URL; never invent image or source links.',
+          'Use a visual teaching route: when it clarifies the lesson, include a fenced Mermaid flowchart beginning with flowchart TD and 2–6 labeled boxes connected by simple arrows. Do not use directives, callbacks, links, styling, or raw HTML. Ground it in the supplied lesson and cite only provided source URLs; never invent image or source links.',
         real_life_roleplay:
           'Use a short real-life roleplay with distinct speaker turns, then give one concrete practice prompt.',
         socratic_dialogue:

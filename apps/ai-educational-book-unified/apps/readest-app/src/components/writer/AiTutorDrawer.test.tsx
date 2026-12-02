@@ -200,6 +200,44 @@ describe('AiTutorDrawer', () => {
     });
   });
 
+  it('renders a safe flowchart from the visual tutor response', async () => {
+    routeModality.value = 'visual_diagram';
+    const reply = [
+      '핵심 개념부터 예제와 연습으로 이어집니다.',
+      '```mermaid',
+      'flowchart TD',
+      'A[개념 이해] --> B[예제 확인]',
+      'B --> C[직접 연습]',
+      '```',
+    ].join('\n');
+    routerFetch.mockImplementation(async (input: string) => {
+      if (input.startsWith('https://commons.wikimedia.org/w/api.php?')) {
+        return { ok: true, status: 200, json: async () => ({ query: { pages: {} } }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: reply } }] }),
+      };
+    });
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    fireEvent.change(await screen.findByPlaceholderText('파인만에게 질문하기...'), {
+      target: { value: '그림으로 경사 하강법을 설명해 주세요.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '전송' }));
+
+    expect(await screen.findByRole('img', { name: 'AI 학습 흐름도' })).toBeTruthy();
+    expect(screen.getByText('개념 이해')).toBeTruthy();
+    expect(screen.getByText('직접 연습')).toBeTruthy();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'studio_append_tutor_message',
+        expect.objectContaining({ role: 'assistant', content: reply }),
+      ),
+    );
+  });
+
   it('retrieves attributed Wikimedia images for a visual tutor question without sending the transcript', async () => {
     routerFetch.mockImplementation(async (input: string) => {
       if (input.startsWith('https://commons.wikimedia.org/w/api.php?')) {
