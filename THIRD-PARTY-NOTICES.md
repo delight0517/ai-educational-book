@@ -29,3 +29,7 @@ Before publication, generate a release-specific SBOM, include required license
 texts/notices for the packages actually shipped, and finish the source-release
 audit for credentials, personal paths, and private samples. This preliminary
 inventory is not a complete legal or source-content clearance.
+
+## Public Windows release archive audit — 2026-12-03
+
+The latest public GitHub release checked was [`unified-0.2.6`](https://github.com/delight0517/ai-educational-book/releases/tag/unified-0.2.6), published 2026-11-26. Its `AI-Educational-Book-Windows-x64.zip` asset is 60,428,174 bytes and declares SHA-256 `1d13cf527b47eecfe4edca07da0b89766454b3baab3e4233de74bd2cab0904a0`. The locally downloaded archive matched that digest. Read-only ZIP inventory found exactly five entries: `AiEducationalBook.exe`, `Install-Windows.ps1`, `LICENSE`, `README.md`, and `SHA256.txt`; it contains neither `THIRD-PARTY-NOTICES.md` nor an SBOM. No archive contents were executed. This confirms a gap in the currently published package; it does not establish the license inventory of the binary's actual dependency payload. Keep the release-specific SBOM, applicable notices, and source-content audit unchecked until a corrected candidate is assembled and verified.
