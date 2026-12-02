@@ -39,6 +39,7 @@ Status updated: 2026-12-03.
 ### 5. GitHub update prompt and download button — Planned
 - [ ] Establish the official repository/release channel and signing/checksum trust policy.
 - [ ] Add unobtrusive bottom-right update status/button; show current and available versions, release notes, and download progress.
+  - [x] Local badge evidence (2026-12-03): filters draft/prerelease releases, compares SemVer with the installed product version, displays the available version and release notes, and opens only the official release page. Focused test passed 3/3; Biome check passed. It does not download/install, verify an installer checksum, show transfer progress, or provide cancel/rollback, so the parent remains incomplete.
 - [ ] Query releases without credentials where possible; verify downloaded package against trusted signature/checksum before offering installation.
 - [ ] Preserve drafts/settings/account state; block update during saves, uploads, authentication, or active chat. Provide cancel, restart-later, rollback, and visible update status.
 - [ ] Test no-update, new-release, bad-checksum, interrupted-download, cancel, and rollback cases before enabling updates.
