@@ -254,7 +254,7 @@ export default function GrowthSkillTreeDrawer({
   const cutoffMs = Date.now() - staleDays * 86400 * 1000;
   const recentDocs = documents.filter((d) => {
     const t = Date.parse(d.updatedAt);
-    return Number.isNaN(t) || t >= cutoffMs;
+    return !Number.isNaN(t) && t >= cutoffMs;
   });
 
   return (

@@ -39,7 +39,7 @@ const initialDatabase: GrowthDatabase = {
   forest_quests_completed: 0,
 };
 
-describe('GrowthSkillTreeDrawer reading timer', () => {
+describe('GrowthSkillTreeDrawer', () => {
   afterEach(() => cleanup());
 
   beforeEach(() => {
@@ -99,5 +99,45 @@ describe('GrowthSkillTreeDrawer reading timer', () => {
     expect(screen.getByText('독서 2 · 집필 0')).toBeTruthy();
 
     now.mockRestore();
+  });
+
+  it('excludes old and undated Notion documents from recent recall notes', async () => {
+    const now = Date.now();
+    render(
+      <GrowthSkillTreeDrawer
+        isOpen
+        onClose={vi.fn()}
+        currentText=""
+        documents={[
+          {
+            id: 'recent',
+            title: '최근 노트',
+            body: '최근 내용',
+            updatedAt: new Date(now - 2 * 86_400_000).toISOString(),
+          },
+          {
+            id: 'old',
+            title: '오래된 노트',
+            body: '오래된 내용',
+            updatedAt: '2020-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'undated',
+            title: '날짜 없는 노트',
+            body: '날짜 확인 불가',
+            updatedAt: 'not-a-date',
+          },
+        ]}
+        onJumpToDocument={vi.fn()}
+        onOpen3DForest={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '📓 노션 · 본문 바로가기' }));
+
+    expect(await screen.findByText('최근 노트')).toBeTruthy();
+    expect(screen.queryByText('오래된 노트')).toBeNull();
+    expect(screen.queryByText('날짜 없는 노트')).toBeNull();
+    expect(screen.getByText('최근 45일 이내 활성 글 1건 / 전체 3건 (클릭 시 본문으로 바로 이동)')).toBeTruthy();
   });
 });
