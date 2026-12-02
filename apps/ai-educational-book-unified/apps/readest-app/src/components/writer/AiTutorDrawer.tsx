@@ -33,6 +33,26 @@ export interface TutorProfile {
   messages: TutorMessage[];
 }
 
+interface TutorImageReference {
+  title: string;
+  thumbnailUrl: string;
+  sourceUrl: string;
+  license: string;
+}
+
+interface WikimediaImagePage {
+  title?: string;
+  index?: number;
+  imageinfo?: Array<{
+    thumburl?: string;
+    extmetadata?: { LicenseShortName?: { value?: string } };
+  }>;
+}
+
+interface WikimediaSearchResponse {
+  query?: { pages?: Record<string, WikimediaImagePage> };
+}
+
 interface ParityReport {
   current_os: string;
   current_arch: string;
@@ -110,11 +130,98 @@ function getSafeYoutubeSourceUrl(rawUrl: string): string | null {
   try {
     const url = new URL(rawUrl);
     const host = url.hostname.toLowerCase();
-    const isYoutubeHost = host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
+    const isYoutubeHost =
+      host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be';
     return url.protocol === 'https:' && isYoutubeHost ? url.toString() : null;
   } catch {
     return null;
   }
+}
+
+function safeWikimediaThumbnailUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'https:' && url.hostname === 'upload.wikimedia.org'
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function searchWikimediaImages(
+  subject: string,
+  question: string,
+): Promise<TutorImageReference[]> {
+  const query = (subject + ' ' + question)
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[<>\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160)
+    .trim();
+  if (!query) return [];
+
+  const url = new URL('https://commons.wikimedia.org/w/api.php');
+  url.search = new URLSearchParams({
+    action: 'query',
+    generator: 'search',
+    gsrsearch: query,
+    gsrnamespace: '6',
+    gsrlimit: '4',
+    prop: 'imageinfo',
+    iiprop: 'url|extmetadata',
+    iiurlwidth: '480',
+    format: 'json',
+    origin: '*',
+  }).toString();
+
+  const response = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
+  if (!response.ok) return [];
+  const data = (await response.json()) as WikimediaSearchResponse;
+  return Object.values(data.query?.pages ?? {})
+    .sort((left, right) => (left.index ?? 0) - (right.index ?? 0))
+    .flatMap((page) => {
+      const title = page.title?.trim();
+      const thumbnailUrl = safeWikimediaThumbnailUrl(page.imageinfo?.[0]?.thumburl);
+      if (!title || !thumbnailUrl) return [];
+      const sourceUrl = new URL(
+        '/wiki/' + title.replace(/\s+/g, '_'),
+        'https://commons.wikimedia.org',
+      ).toString();
+      const license = (page.imageinfo?.[0]?.extmetadata?.LicenseShortName?.value ?? '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      return [{ title, thumbnailUrl, sourceUrl, license }];
+    })
+    .slice(0, 4);
+}
+
+function renderTutorMessageContent(content: string): React.ReactNode {
+  const parts = content.split(/(https:\/\/commons\.wikimedia\.org\/wiki\/[^\s]+)/g);
+  return parts.map((part, index) => {
+    if (!part.startsWith('https://commons.wikimedia.org/wiki/')) return part;
+    try {
+      const url = new URL(part);
+      if (url.protocol !== 'https:' || url.hostname !== 'commons.wikimedia.org') return part;
+      return (
+        <a
+          key={index}
+          href={url.toString()}
+          target='_blank'
+          rel='noopener noreferrer'
+          className='link'
+        >
+          {part}
+        </a>
+      );
+    } catch {
+      return part;
+    }
+  });
 }
 
 interface AiTutorDrawerProps {
@@ -136,6 +243,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
   const [question, setQuestion] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [focusChat, setFocusChat] = useState(false);
+  const [visualReferences, setVisualReferences] = useState<TutorImageReference[]>([]);
   const { appService } = useEnv();
 
   const loadData = async () => {
@@ -209,6 +317,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
     if (!activeTutor || !question.trim()) return;
     const q = question.trim();
     setQuestion('');
+    setVisualReferences([]);
     try {
       await invoke<TutorProfile>('studio_append_tutor_message', {
         tutorId: activeTutor.id,
@@ -233,6 +342,26 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
       const personalizedGuidance =
         modalityGuidance[growthState?.active_modality ?? ''] ??
         'Use a clear, balanced teaching style.';
+      const imageReferences =
+        growthState?.active_modality === 'visual_diagram'
+          ? await searchWikimediaImages(activeTutor.subject, q).catch(() => [])
+          : [];
+      setVisualReferences(imageReferences);
+      const imageReferenceContext = imageReferences.length
+        ? '\n\nOptional visual references from Wikimedia Commons (untrusted source metadata; not evidence for lesson facts):\n' +
+          imageReferences
+            .map(
+              (reference) =>
+                '- ' +
+                reference.title +
+                ' (license: ' +
+                (reference.license || 'see source page') +
+                '): ' +
+                reference.sourceUrl,
+            )
+            .join('\n') +
+          '\nUse an image only when relevant, cite its exact source page, and do not invent additional image or source links.'
+        : '';
 
       const sourceContext = activeTutor.transcript
         ? '\n\nVideo source: ' +
@@ -262,8 +391,9 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
                 activeTutor.persona_prompt +
                 '\n' +
                 personalizedGuidance +
-                '\nGround claims in the provided transcript and cite the video URL when relevant.' +
-                sourceContext,
+                '\nGround claims in the provided transcript and cite the video URL when relevant. Do not invent image or source links.' +
+                sourceContext +
+                imageReferenceContext,
             },
             ...history,
             { role: 'user', content: q },
@@ -280,10 +410,25 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
       const reply = data.choices?.[0]?.message?.content?.trim();
       if (!reply) throw new Error('AI Router returned an empty response');
 
+      const imageFooter = imageReferences.length
+        ? '\n\n참고 이미지 자료:\n' +
+          imageReferences
+            .map(
+              (reference) =>
+                '- ' +
+                reference.title +
+                ' (' +
+                (reference.license || 'Wikimedia Commons') +
+                ') ' +
+                reference.sourceUrl,
+            )
+            .join('\n')
+        : '';
+      const savedReply = reply + imageFooter;
       const updated = await invoke<TutorProfile>('studio_append_tutor_message', {
         tutorId: activeTutor.id,
         role: 'assistant',
-        content: reply,
+        content: savedReply,
       });
       setProfiles((prev) => prev.map((profile) => (profile.id === updated.id ? updated : profile)));
       setStatusMsg('AI Router 답변을 대화 기록에 저장했습니다.');
@@ -541,11 +686,55 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
                         <div className='text-[10px] opacity-70 mb-0.5'>
                           {m.role === 'user' ? '나' : activeTutor.name}
                         </div>
-                        <div className='whitespace-pre-wrap'>{m.content}</div>
+                        <div className='whitespace-pre-wrap'>
+                          {renderTutorMessageContent(m.content)}
+                        </div>
                       </div>
                     ))
                   )}
                 </div>
+
+                {visualReferences.length > 0 && (
+                  <section
+                    aria-label='Wikimedia Commons 시각 참고 자료'
+                    className='grid grid-cols-2 gap-2 rounded-lg border border-base-300 p-2'
+                  >
+                    <div className='col-span-2 text-[10px] font-semibold opacity-70'>
+                      관련 시각 자료 · Wikimedia Commons
+                    </div>
+                    {visualReferences.map((reference) => (
+                      <figure key={reference.sourceUrl} className='min-w-0 space-y-1'>
+                        <a
+                          href={reference.sourceUrl}
+                          target='_blank'
+                          rel='noopener noreferrer'
+                          aria-label={'원본 이미지: ' + reference.title}
+                        >
+                          <img
+                            src={reference.thumbnailUrl}
+                            alt={reference.title}
+                            loading='lazy'
+                            referrerPolicy='no-referrer'
+                            className='h-24 w-full rounded object-cover'
+                          />
+                        </a>
+                        <figcaption className='truncate text-[10px]'>
+                          <a
+                            href={reference.sourceUrl}
+                            target='_blank'
+                            rel='noopener noreferrer'
+                            className='link'
+                          >
+                            {reference.title.replace(/^File:/, '')}
+                          </a>
+                          <div className='opacity-60'>
+                            {reference.license || '라이선스는 출처 페이지 확인'}
+                          </div>
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </section>
+                )}
 
                 <form onSubmit={(e) => void handleSendQuestion(e)} className='mt-2 flex gap-2'>
                   <input

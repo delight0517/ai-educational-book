@@ -132,7 +132,11 @@ describe('AiTutorDrawer', () => {
         body: expect.any(String),
       }),
     );
-    const request = JSON.parse(routerFetch.mock.calls[0]![1]!.body as string);
+    const routerCall = routerFetch.mock.calls.find(([url]) =>
+      String(url).startsWith('http://127.0.0.1:18880/v1/chat/completions'),
+    );
+    expect(routerCall).toBeDefined();
+    const request = JSON.parse(routerCall?.[1]?.body as string);
     expect(request.model).toBe('router/test-model');
     expect(request.messages[request.messages.length - 1]!).toEqual({
       role: 'user',
@@ -149,6 +153,140 @@ describe('AiTutorDrawer', () => {
       role: 'assistant',
       content: '강의 내용을 불러왔습니다.',
     });
+  });
+
+  it('retrieves attributed Wikimedia images for a visual tutor question without sending the transcript', async () => {
+    routerFetch.mockImplementation(async (input: string) => {
+      if (input.startsWith('https://commons.wikimedia.org/w/api.php?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '42': {
+                  pageid: 42,
+                  title: 'File:Gradient descent diagram.png',
+                  imageinfo: [
+                    {
+                      thumburl: 'https://upload.wikimedia.org/wikipedia/commons/thumb/example.png',
+                      url: 'https://upload.wikimedia.org/wikipedia/commons/example.png',
+                      extmetadata: { LicenseShortName: { value: 'CC BY-SA 4.0' } },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '기울기를 따라 가중치를 갱신합니다.' } }],
+        }),
+      };
+    });
+    routeModality.value = 'visual_diagram';
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('파인만에게 질문하기...'), {
+      target: { value: '경사 하강법을 그림으로 설명해 주세요.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '전송' }));
+
+    expect(
+      await screen.findByRole('img', { name: 'File:Gradient descent diagram.png' }),
+    ).toHaveProperty('src', 'https://upload.wikimedia.org/wikipedia/commons/thumb/example.png');
+    expect(
+      screen.getByRole('link', { name: '원본 이미지: File:Gradient descent diagram.png' }),
+    ).toHaveProperty(
+      'href',
+      'https://commons.wikimedia.org/wiki/File:Gradient_descent_diagram.png',
+    );
+    const imageSearchCall = routerFetch.mock.calls.find(([url]) =>
+      String(url).startsWith('https://commons.wikimedia.org/w/api.php?'),
+    );
+    expect(imageSearchCall).toBeDefined();
+    const searchUrl = new URL(String(imageSearchCall?.[0]));
+    expect(searchUrl.searchParams.get('gsrnamespace')).toBe('6');
+    expect(searchUrl.searchParams.get('gsrsearch')).toContain(
+      '경사 하강법을 그림으로 설명해 주세요.',
+    );
+    expect(searchUrl.searchParams.get('gsrsearch')).toContain('물리학');
+    expect(searchUrl.searchParams.get('gsrsearch')).not.toContain('관계없는 다른 주제');
+
+    const routerCall = routerFetch.mock.calls.find(([url]) =>
+      String(url).startsWith('http://127.0.0.1:18880/v1/chat/completions'),
+    );
+    expect(routerCall).toBeDefined();
+    const request = JSON.parse(routerCall?.[1]?.body as string);
+    expect(request.messages[0].content).toContain('CC BY-SA 4.0');
+    expect(request.messages[0].content).toContain(
+      'https://commons.wikimedia.org/wiki/File:Gradient_descent_diagram.png',
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        'studio_append_tutor_message',
+        expect.objectContaining({
+          role: 'assistant',
+          content: expect.stringContaining(
+            'https://commons.wikimedia.org/wiki/File:Gradient_descent_diagram.png',
+          ),
+        }),
+      ),
+    );
+  });
+
+  it('rejects image thumbnails hosted outside Wikimedia Commons', async () => {
+    routerFetch.mockImplementation(async (input: string) => {
+      if (input.startsWith('https://commons.wikimedia.org/w/api.php?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '43': {
+                  title: 'File:Untrusted tracking image.png',
+                  imageinfo: [
+                    {
+                      thumburl: 'https://evil.example/track.png',
+                      extmetadata: { LicenseShortName: { value: 'CC0' } },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '기울기 설명입니다.' } }],
+        }),
+      };
+    });
+    routeModality.value = 'visual_diagram';
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+
+    expect(await screen.findByText('파인만 · 물리학')).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('파인만에게 질문하기...'), {
+      target: { value: '경사 하강법 설명' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '전송' }));
+
+    expect(await screen.findByText('기울기 설명입니다.')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'File:Untrusted tracking image.png' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Untrusted tracking image/ })).toBeNull();
+    const routerCall = routerFetch.mock.calls.find(([url]) =>
+      String(url).startsWith('http://127.0.0.1:18880/v1/chat/completions'),
+    );
+    expect(routerCall?.[1]?.body).not.toContain('evil.example');
   });
 
   it.each([
