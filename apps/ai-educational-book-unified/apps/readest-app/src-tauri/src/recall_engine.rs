@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
@@ -12,6 +12,8 @@ pub struct RecallNoteInput {
     pub id: String,
     pub title: String,
     pub body: String,
+    #[serde(default)]
+    pub updated_at_unix_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -686,7 +688,32 @@ pub struct RecallChatIntentPlan {
     pub is_quiz_request: bool,
 }
 
-pub fn plan_quiz_from_natural_chat(
+pub fn note_age_weight(updated_at_unix_ms: Option<u64>, now_ms: u64) -> f64 {
+    let Some(updated_at) = updated_at_unix_ms else {
+        return 0.5;
+    };
+    let age_days = now_ms.saturating_sub(updated_at) as f64 / 86_400_000.0;
+    0.5_f64.powf(age_days / 30.0)
+}
+
+fn rank_cues_by_note_age(cues: &mut [RecallCue], notes: &[RecallNoteInput], now_ms: u64) {
+    let weights: HashMap<&str, f64> = notes
+        .iter()
+        .map(|note| {
+            (
+                note.id.as_str(),
+                note_age_weight(note.updated_at_unix_ms, now_ms),
+            )
+        })
+        .collect();
+    cues.sort_by(|left, right| {
+        let left_weight = weights.get(left.note_id.as_str()).copied().unwrap_or(0.5);
+        let right_weight = weights.get(right.note_id.as_str()).copied().unwrap_or(0.5);
+        right_weight.total_cmp(&left_weight)
+    });
+}
+
+fn plan_quiz_from_natural_chat(
     user_message: &str,
     notes: &[RecallNoteInput],
     ts: u64,
@@ -721,21 +748,12 @@ pub fn plan_quiz_from_natural_chat(
         || lower.contains("랜덤")
         || lower.contains("무작위");
 
-    let all_cues = build_cues_for_notes(notes, ts);
+    let mut all_cues = build_cues_for_notes(notes, ts);
+    rank_cues_by_note_age(&mut all_cues, notes, ts);
 
     if is_today {
-        let mut selected: Vec<RecallCue> = Vec::new();
-        if let Some(first_note) = notes.first() {
-            selected = all_cues
-                .iter()
-                .filter(|c| c.note_id == first_note.id)
-                .cloned()
-                .take(6)
-                .collect();
-        }
-        if selected.is_empty() {
-            selected = all_cues.into_iter().take(6).collect();
-        }
+        let mut selected = all_cues;
+        selected.truncate(6);
         return RecallChatIntentPlan {
             intent: "today_review".to_string(),
             coach_reply: format!(
@@ -840,11 +858,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recall_age_weight_decays_by_thirty_day_half_life_and_ranks_recent_notes_first() {
+        let now = 120 * 86_400_000;
+        let notes = vec![
+            RecallNoteInput {
+                id: "stale".into(),
+                title: "오래된 노트".into(),
+                body: "# 오래된 주제\\n\\n오래된 기록을 충분히 설명합니다. 추가 문장으로 복습 문제를 만듭니다.".into(),
+                updated_at_unix_ms: Some(now - 90 * 86_400_000),
+            },
+            RecallNoteInput {
+                id: "recent".into(),
+                title: "최근 노트".into(),
+                body: "# 최근 주제\\n\\n최근 기록을 충분히 설명합니다. 추가 문장으로 복습 문제를 만듭니다.".into(),
+                updated_at_unix_ms: Some(now - 2 * 86_400_000),
+            },
+        ];
+        assert!(note_age_weight(notes[1].updated_at_unix_ms, now) > note_age_weight(notes[0].updated_at_unix_ms, now));
+        let plan = plan_quiz_from_natural_chat("아무 테스트나 시작해줘", &notes, now);
+        assert_eq!(plan.cues.first().map(|cue| cue.note_id.as_str()), Some("recent"));
+    }
+
+    #[test]
     fn generates_cloze_short_answer_and_contextual_cues() {
         let notes = vec![RecallNoteInput {
             id: "n1".into(),
             title: "기억의 뇌과학".into(),
             body: "# 해마와 인출 연습\n\n**인출 연습**은 **시냅스** 연결을 강하게 만듭니다.".into(),
+            updated_at_unix_ms: Some(1_700_000_000_000),
         }];
         let cues = build_cues_for_notes(&notes, 1_700_000_000_000);
         assert!(cues.iter().any(|c| c.mode == "cloze" && c.cloze_sentence.contains("[ ______ ]")));
@@ -908,11 +949,13 @@ mod tests {
                 id: "n-today".into(),
                 title: "관계와 말의 온도".into(),
                 body: "# 경청\n\n[[공감적 경청]]은 상대의 감정을 먼저 읽는 핵심 기술이다. ==감정 인정==이 다툼을 줄인다.".into(),
+                updated_at_unix_ms: Some(1000),
             },
             RecallNoteInput {
                 id: "n-other".into(),
                 title: "메타인지".into(),
                 body: "# 인출\n\n[[능동적 인출]]은 장기 기억을 강화한다.".into(),
+                updated_at_unix_ms: Some(1000),
             },
         ];
 
@@ -945,3 +988,5 @@ mod tests {
     }
 
 }
+
+

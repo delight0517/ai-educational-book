@@ -396,6 +396,7 @@ describe('GrowthSkillTreeDrawer', () => {
     });
     expect(await screen.findByText('Selah 설교 대본이 등록되어 주중 리마인더 & 퀴즈가 준비되었습니다.')).toBeTruthy();
     expect(screen.getByText('사랑과 인내')).toBeTruthy();
+
   });
 
   it('automatically loads recent Notion pages and includes their source URL and text in recall quizzes', async () => {
@@ -505,7 +506,7 @@ describe('GrowthSkillTreeDrawer', () => {
     invoke.mockImplementation(
       async (
         command: string,
-        args?: { title?: string; sourcePath?: string; transcript?: string },
+        args?: { title?: string; sourcePath?: string; transcript?: string; recordedUnix?: number },
       ) => {
         if (command === 'growth_get_state') return savedDatabase;
         if (command === 'growth_ingest_selah_sermon') {
@@ -514,7 +515,7 @@ describe('GrowthSkillTreeDrawer', () => {
             title: args?.title ?? '',
             source_path: args?.sourcePath ?? '',
             transcript: args?.transcript ?? '',
-            recorded_unix: 1_796_000_000,
+            recorded_unix: args?.recordedUnix ?? 1_796_000_000,
             last_quizzed_unix: 0,
             key_takeaways: [],
           };
@@ -548,6 +549,12 @@ describe('GrowthSkillTreeDrawer', () => {
             text: '사랑은 오래 참고 온유합니다.',
             prayer: '서로를 돌보게 해 주세요.',
           },
+          {
+            id: 'undated-reflection',
+            ref: '날짜 없는 기록',
+            updatedAt: 'not-a-date',
+            text: '날짜를 확인할 수 없는 기록은 복습에서 제외해야 합니다.',
+          },
         ],
       },
     };
@@ -561,19 +568,23 @@ describe('GrowthSkillTreeDrawer', () => {
         title: '사랑과 인내',
         sourcePath: 'Selah/백업/reflection-1/2026-11-30T10:00:00.000Z',
         transcript: '사랑은 오래 참고 온유합니다.\n\n기도: 서로를 돌보게 해 주세요.',
+        recordedUnix: Math.floor(Date.parse('2026-11-30T10:00:00.000Z') / 1000),
       });
     });
     expect(
       await screen.findByText(
-        'Selah 백업에서 새 기록 1건을 가져왔습니다. 중복 0건은 건너뛰었습니다.',
+        'Selah 백업에서 새 기록 1건을 가져왔습니다. 중복 1건은 건너뛰었습니다.',
       ),
     ).toBeTruthy();
     expect(screen.getByText('사랑과 인내')).toBeTruthy();
+    expect(savedDatabase.sermons[0]?.recorded_unix).toBe(
+      Math.floor(Date.parse('2026-11-30T10:00:00.000Z') / 1000),
+    );
 
     fireEvent.change(input, { target: { files: [file] } });
     expect(
       await screen.findByText(
-        'Selah 백업에서 새 기록 0건을 가져왔습니다. 중복 1건은 건너뛰었습니다.',
+        'Selah 백업에서 새 기록 0건을 가져왔습니다. 중복 2건은 건너뛰었습니다.',
       ),
     ).toBeTruthy();
     expect(

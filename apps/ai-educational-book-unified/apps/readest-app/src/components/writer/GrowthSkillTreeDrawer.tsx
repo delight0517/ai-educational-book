@@ -349,6 +349,11 @@ export default function GrowthSkillTreeDrawer({
           skipped += 1;
           continue;
         }
+        const recordedAtMs = Date.parse(updatedAt);
+        if (!Number.isFinite(recordedAtMs) || recordedAtMs <= 0) {
+          skipped += 1;
+          continue;
+        }
         const sourcePath = `Selah/백업/${reflection.id}/${updatedAt}`;
         if (nextDb?.sermons.some((sermon) => sermon.source_path === sourcePath)) {
           skipped += 1;
@@ -366,6 +371,7 @@ export default function GrowthSkillTreeDrawer({
           title: title.slice(0, 200),
           sourcePath,
           transcript: `${reflection.text.trim().slice(0, 100_000)}${prayer}`,
+          recordedUnix: Math.floor(recordedAtMs / 1000),
         });
         setDb(nextDb);
         imported += 1;

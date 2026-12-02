@@ -57,6 +57,7 @@ describe('ForestVillage3DModal', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -105,6 +106,7 @@ describe('ForestVillage3DModal', () => {
   });
 
   it('switches the scene between day and night lighting modes', async () => {
+    vi.spyOn(Date.prototype, 'getHours').mockReturnValue(14);
     render(<ForestVillage3DModal isOpen onClose={vi.fn()} skills={[]} />);
     expect(await screen.findByText('☀️ 낮 (수업 진행 중)')).toBeTruthy();
 

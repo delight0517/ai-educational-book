@@ -102,11 +102,20 @@ pub struct TutorProfile {
     pub youtube_url: String,
     pub youtube_title: String,
     pub transcript: String,
+    #[serde(default)]
+    pub transcript_index: Vec<TutorTranscriptIndexEntry>,
     pub persona_prompt: String,
     pub selected_model: String,
     pub created_unix: u64,
     pub last_accessed_unix: u64,
     pub messages: Vec<TutorMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TutorTranscriptIndexEntry {
+    pub start_char: usize,
+    pub end_char: usize,
+    pub terms: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -127,6 +136,49 @@ pub struct ModelRouteDecision {
     pub model_id: String,
     pub provider: String,
     pub reason: String,
+}
+
+fn build_tutor_transcript_index(transcript: &str) -> Vec<TutorTranscriptIndexEntry> {
+    if transcript.len() > 4 * 1024 * 1024 {
+        return Vec::new();
+    }
+
+    let indexed_chars: Vec<(usize, char)> = transcript.char_indices().collect();
+    let mut entries = Vec::new();
+    let mut byte_start = 0;
+    let mut char_start = 0;
+
+    for (char_index, (byte_index, character)) in indexed_chars.iter().enumerate() {
+        let byte_end = *byte_index + character.len_utf8();
+        if matches!(*character, '.' | '!' | '?' | '\n' | '。' | '！' | '？')
+            || char_index + 1 == indexed_chars.len()
+        {
+            let text = &transcript[byte_start..byte_end];
+            let mut terms = Vec::new();
+            let mut seen = HashSet::new();
+            for term in text
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|term| term.chars().count() >= 2)
+            {
+                let normalized = term.to_string();
+                if seen.insert(normalized.clone()) {
+                    terms.push(normalized);
+                }
+            }
+            if !terms.is_empty() {
+                entries.push(TutorTranscriptIndexEntry {
+                    start_char: char_start,
+                    end_char: char_index + 1,
+                    terms,
+                });
+            }
+            byte_start = byte_end;
+            char_start = char_index + 1;
+        }
+    }
+
+    entries
 }
 
 fn decode_base64_str(input: &str) -> Result<Vec<u8>, String> {
@@ -310,7 +362,14 @@ fn load_tutor_db(root: &Path) -> Result<TutorDatabase, String> {
     let mut db: TutorDatabase =
         serde_json::from_str(&raw).map_err(|e| format!("Failed to parse tutors DB: {e}"))?;
     let report = prune_tutor_db_with_now(&mut db, now_unix());
-    if report.removed_count > 0 {
+    let mut index_updated = false;
+    for profile in &mut db.profiles {
+        if profile.transcript_index.is_empty() && !profile.transcript.trim().is_empty() {
+            profile.transcript_index = build_tutor_transcript_index(&profile.transcript);
+            index_updated |= !profile.transcript_index.is_empty();
+        }
+    }
+    if report.removed_count > 0 || index_updated {
         save_tutor_db(root, &db)?;
     }
     Ok(db)
@@ -486,6 +545,7 @@ pub fn studio_save_tutor_profile(
         profile.selected_model =
             select_best_model_for_task("youtube_deep_analysis", profile.transcript.len()).model_id;
     }
+    profile.transcript_index = build_tutor_transcript_index(&profile.transcript);
     if let Some(existing) = db.profiles.iter_mut().find(|p| p.id == profile.id) {
         *existing = profile.clone();
     } else {
@@ -584,6 +644,24 @@ mod tests {
     }
 
     #[test]
+    fn test_transcript_index_keeps_unicode_character_offsets_and_terms() {
+        let transcript = "경사 하강법은 손실을 줄입니다.\n재귀 학습은 관계를 반복해서 설명합니다.";
+        let entries = build_tutor_transcript_index(transcript);
+        let chars: Vec<char> = transcript.chars().collect();
+
+        let relevant = entries
+            .iter()
+            .find(|entry| entry.terms.iter().any(|term| term == "경사"))
+            .unwrap();
+        let excerpt: String = chars[relevant.start_char..relevant.end_char]
+            .iter()
+            .collect();
+        assert_eq!(excerpt, "경사 하강법은 손실을 줄입니다.");
+        assert!(relevant.terms.iter().any(|term| term == "손실을"));
+        assert!(!relevant.terms.iter().any(|term| term == "재귀"));
+    }
+
+    #[test]
     fn test_one_year_ttl_pruning() {
         let now = 1_800_000_000u64;
         let mut db = TutorDatabase {
@@ -596,6 +674,7 @@ mod tests {
                     youtube_url: String::new(),
                     youtube_title: String::new(),
                     transcript: "미적분".to_string(),
+                    transcript_index: Vec::new(),
                     persona_prompt: String::new(),
                     selected_model: "gemini-2.5-flash".to_string(),
                     created_unix: now - 1000,
@@ -610,6 +689,7 @@ mod tests {
                     youtube_url: String::new(),
                     youtube_title: String::new(),
                     transcript: "오래된 대본".to_string(),
+                    transcript_index: Vec::new(),
                     persona_prompt: String::new(),
                     selected_model: "gemini-2.5-flash".to_string(),
                     created_unix: now - ONE_YEAR_SECS - 10,
@@ -623,6 +703,68 @@ mod tests {
         assert_eq!(report.removed_count, 1);
         assert_eq!(report.remaining_count, 1);
         assert_eq!(db.profiles[0].id, "fresh");
+    }
+
+    #[test]
+    fn test_loading_tutor_db_persists_expired_profile_pruning() {
+        let now = now_unix();
+        let root = std::env::temp_dir().join(format!(
+            "aieb_tutor_ttl_{}_{}",
+            std::process::id(),
+            now
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let db = TutorDatabase {
+            profiles: vec![
+                TutorProfile {
+                    id: "fresh".to_string(),
+                    name: "최근 튜터".to_string(),
+                    subject: "수학".to_string(),
+                    avatar: "🧑‍🏫".to_string(),
+                    youtube_url: String::new(),
+                    youtube_title: String::new(),
+                    transcript: "최근 대본".to_string(),
+                    transcript_index: Vec::new(),
+                    persona_prompt: String::new(),
+                    selected_model: "router/test".to_string(),
+                    created_unix: now,
+                    last_accessed_unix: now,
+                    messages: vec![],
+                },
+                TutorProfile {
+                    id: "expired".to_string(),
+                    name: "오래된 튜터".to_string(),
+                    subject: "역사".to_string(),
+                    avatar: "📜".to_string(),
+                    youtube_url: String::new(),
+                    youtube_title: String::new(),
+                    transcript: "만료 대본".to_string(),
+                    transcript_index: Vec::new(),
+                    persona_prompt: String::new(),
+                    selected_model: "router/test".to_string(),
+                    created_unix: now.saturating_sub(ONE_YEAR_SECS + 1),
+                    last_accessed_unix: now.saturating_sub(ONE_YEAR_SECS + 1),
+                    messages: vec![],
+                },
+            ],
+            last_pruned_unix: 0,
+        };
+        save_tutor_db(&root, &db).unwrap();
+
+        let loaded = load_tutor_db(&root).unwrap();
+        assert_eq!(loaded.profiles.len(), 1);
+        assert_eq!(loaded.profiles[0].id, "fresh");
+        assert!(!loaded.profiles[0].transcript_index.is_empty());
+
+        let persisted: TutorDatabase = serde_json::from_str(
+            &fs::read_to_string(tutors_db_path(&root)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted.profiles.len(), 1);
+        assert_eq!(persisted.profiles[0].id, "fresh");
+        assert!(!persisted.profiles[0].transcript_index.is_empty());
+        assert!(persisted.last_pruned_unix >= now);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -645,6 +787,7 @@ mod tests {
             youtube_url: "https://youtube.com/watch?v=abc".to_string(),
             youtube_title: "철학 강의".to_string(),
             transcript: "너 자신을 알라.".to_string(),
+            transcript_index: Vec::new(),
             persona_prompt: "질문으로 이끌어라".to_string(),
             selected_model: "gemini-2.5-pro".to_string(),
             created_unix: 100,
