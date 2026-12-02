@@ -500,4 +500,84 @@ describe('GrowthSkillTreeDrawer', () => {
       expect(screen.getByText('시각 자료: 이미지 표현 1개(이미지)를 반영했습니다.')).toBeTruthy();
     });
   });
+  it('imports Selah portable backup reflections locally and skips duplicates on reimport', async () => {
+    let savedDatabase: GrowthDatabase = initialDatabase;
+    invoke.mockImplementation(
+      async (
+        command: string,
+        args?: { title?: string; sourcePath?: string; transcript?: string },
+      ) => {
+        if (command === 'growth_get_state') return savedDatabase;
+        if (command === 'growth_ingest_selah_sermon') {
+          const entry = {
+            id: 'selah-imported-1',
+            title: args?.title ?? '',
+            source_path: args?.sourcePath ?? '',
+            transcript: args?.transcript ?? '',
+            recorded_unix: 1_796_000_000,
+            last_quizzed_unix: 0,
+            key_takeaways: [],
+          };
+          savedDatabase = { ...savedDatabase, sermons: [...savedDatabase.sermons, entry] };
+          return savedDatabase;
+        }
+        throw new Error(`Unexpected command: ${command}`);
+      },
+    );
+    render(
+      <GrowthSkillTreeDrawer
+        isOpen
+        onClose={vi.fn()}
+        currentText=''
+        documents={[]}
+        onJumpToDocument={vi.fn()}
+        onOpen3DForest={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '🎙 Selah 설교 주중퀴즈' }));
+    const backup = {
+      appId: 'selah',
+      backupVersion: 1,
+      state: {
+        reflections: [
+          {
+            id: 'reflection-1',
+            ref: '사랑과 인내',
+            date: '2026-11-30',
+            updatedAt: '2026-11-30T10:00:00.000Z',
+            text: '사랑은 오래 참고 온유합니다.',
+            prayer: '서로를 돌보게 해 주세요.',
+          },
+        ],
+      },
+    };
+    const file = new File([JSON.stringify(backup)], 'selah-backup.json', {
+      type: 'application/json',
+    });
+    const input = screen.getByLabelText('Selah 백업 JSON 가져오기') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('growth_ingest_selah_sermon', {
+        title: '사랑과 인내',
+        sourcePath: 'Selah/백업/reflection-1/2026-11-30T10:00:00.000Z',
+        transcript: '사랑은 오래 참고 온유합니다.\n\n기도: 서로를 돌보게 해 주세요.',
+      });
+    });
+    expect(
+      await screen.findByText(
+        'Selah 백업에서 새 기록 1건을 가져왔습니다. 중복 0건은 건너뛰었습니다.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('사랑과 인내')).toBeTruthy();
+
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(
+      await screen.findByText(
+        'Selah 백업에서 새 기록 0건을 가져왔습니다. 중복 1건은 건너뛰었습니다.',
+      ),
+    ).toBeTruthy();
+    expect(
+      invoke.mock.calls.filter(([command]) => command === 'growth_ingest_selah_sermon'),
+    ).toHaveLength(1);
+  });
 });

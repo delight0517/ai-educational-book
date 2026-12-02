@@ -109,6 +109,7 @@ export default function GrowthSkillTreeDrawer({
   const [newSkillKeywords, setNewSkillKeywords] = useState('');
   const [sermonTitle, setSermonTitle] = useState('');
   const [sermonText, setSermonText] = useState('');
+  const [selahImporting, setSelahImporting] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [staleDays, setStaleDays] = useState(45);
@@ -281,6 +282,105 @@ export default function GrowthSkillTreeDrawer({
       setStatusMsg('Selah 설교 대본이 등록되어 주중 리마인더 & 퀴즈가 준비되었습니다.');
     } catch (e) {
       setStatusMsg(String(e));
+    }
+  };
+  const handleImportSelahBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setStatusMsg('Selah 백업은 10MB 이하 파일만 가져올 수 있습니다.');
+      return;
+    }
+    setSelahImporting(true);
+    try {
+      const backup = JSON.parse(await file.text()) as {
+        appId?: unknown;
+        backupVersion?: unknown;
+        state?: { reflections?: unknown };
+      };
+      if (
+        backup.appId !== 'selah' ||
+        backup.backupVersion !== 1 ||
+        !Array.isArray(backup.state?.reflections)
+      ) {
+        throw new Error('Selah 휴대용 백업 v1 형식이 아닙니다.');
+      }
+      if (backup.state.reflections.length > 500) {
+        throw new Error('한 번에 최대 500건의 Selah 기록만 가져올 수 있습니다.');
+      }
+      let nextDb = db;
+      let imported = 0;
+      let skipped = 0;
+      for (const value of backup.state.reflections) {
+        if (!value || typeof value !== 'object') {
+          skipped += 1;
+          continue;
+        }
+        const reflection = value as {
+          id?: unknown;
+          ref?: unknown;
+          date?: unknown;
+          updatedAt?: unknown;
+          createdAt?: unknown;
+          text?: unknown;
+          prayer?: unknown;
+        };
+        if (
+          typeof reflection.id !== 'string' ||
+          !reflection.id.trim() ||
+          reflection.id.length > 120 ||
+          typeof reflection.text !== 'string' ||
+          !reflection.text.trim() ||
+          reflection.text.length > 100_000
+        ) {
+          skipped += 1;
+          continue;
+        }
+        const updatedAt =
+          typeof reflection.updatedAt === 'string'
+            ? reflection.updatedAt
+            : typeof reflection.createdAt === 'string'
+              ? reflection.createdAt
+              : typeof reflection.date === 'string'
+                ? reflection.date
+                : '';
+        if (!updatedAt || updatedAt.length > 80) {
+          skipped += 1;
+          continue;
+        }
+        const sourcePath = `Selah/백업/${reflection.id}/${updatedAt}`;
+        if (nextDb?.sermons.some((sermon) => sermon.source_path === sourcePath)) {
+          skipped += 1;
+          continue;
+        }
+        const title =
+          (typeof reflection.ref === 'string' && reflection.ref.trim()) ||
+          (typeof reflection.date === 'string' && reflection.date.trim()) ||
+          'Selah 묵상';
+        const prayer =
+          typeof reflection.prayer === 'string' && reflection.prayer.trim()
+            ? `\n\n기도: ${reflection.prayer.trim()}`
+            : '';
+        nextDb = await invoke<GrowthDatabase>('growth_ingest_selah_sermon', {
+          title: title.slice(0, 200),
+          sourcePath,
+          transcript: `${reflection.text.trim().slice(0, 100_000)}${prayer}`,
+        });
+        setDb(nextDb);
+        imported += 1;
+      }
+      setStatusMsg(
+        `Selah 백업에서 새 기록 ${imported}건을 가져왔습니다. 중복 ${skipped}건은 건너뛰었습니다.`,
+      );
+    } catch (error) {
+      setStatusMsg(
+        error instanceof SyntaxError
+          ? 'Selah 백업 JSON을 읽지 못했습니다.'
+          : `Selah 백업 가져오기 실패: ${String(error)}`,
+      );
+    } finally {
+      setSelahImporting(false);
     }
   };
   const handleCreateRecallQuiz = async (
@@ -630,6 +730,17 @@ export default function GrowthSkillTreeDrawer({
                   🎙 Selah 앱 열기{' '}
                 </button>{' '}
               </div>{' '}
+              <label className='flex items-center gap-2 rounded-xl border border-base-300 p-3 eink-bordered'>
+                <span>Selah 휴대용 백업 v1 가져오기 (이 기기에 저장)</span>
+                <input
+                  aria-label='Selah 백업 JSON 가져오기'
+                  type='file'
+                  accept='.json,application/json'
+                  disabled={selahImporting}
+                  onChange={(e) => void handleImportSelahBackup(e)}
+                  className='file-input file-input-xs file-input-bordered'
+                />
+              </label>{' '}
               <form
                 onSubmit={(e) => void handleIngestSelah(e)}
                 className='space-y-2 rounded-xl border border-base-300 p-3'
