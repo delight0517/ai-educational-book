@@ -69,6 +69,7 @@ import { refreshSectionGlosses, whenSelectionClears } from '@/app/reader/utils/w
 import { useVocabularyStore } from '@/store/vocabularyStore';
 import { vocabularyLang } from '@/services/vocabulary/entry';
 import { initVocabularySync } from '@/services/vocabulary/vocabularySync';
+import { refreshPdfVocabularyHighlights } from '@/app/reader/utils/vocabularyHighlights';
 import { getBookDirFromLanguage, getBookDirFromWritingMode } from '@/utils/book';
 import { getIndexFromCfi } from '@/utils/cfi';
 import { useUICSS } from '@/hooks/useUICSS';
@@ -790,6 +791,9 @@ const FoliateViewer: React.FC<{
     // Fixed-layout (pre-paginated) books have no reflow room; injecting ruby
     // would overflow their fixed boxes, so skip Word Lens glosses there.
     const isFixedLayout = bookDoc.rendition?.layout === 'pre-paginated';
+    const learningWords = useVocabularyStore
+      .getState()
+      .getLearningAndMastered(vocabularyLang(bookLang)).learning;
     for (const { doc } of contents) {
       if (doc) {
         const hasPending = doc.querySelectorAll('.warichu-pending').length > 0;
@@ -799,7 +803,9 @@ const FoliateViewer: React.FC<{
         } else if (hasExisting) {
           relayoutWarichu(doc);
         }
-        if (vs && appService && !isFixedLayout) {
+        if (vs && isFixedLayout) {
+          refreshPdfVocabularyHighlights(doc, learningWords);
+        } else if (vs && appService) {
           void refreshSectionGlosses(doc, vs, buildWordLensCtx(bookLang));
         }
       }
@@ -1345,10 +1351,10 @@ const FoliateViewer: React.FC<{
   useEffect(() => {
     const contents = viewRef.current?.renderer?.getContents?.() || [];
     const vs = getViewSettings(bookKey);
-    if (!vs || !appService) return;
+    if (!vs) return;
     const bookLang = getBookData(bookKey)?.book?.primaryLanguage;
     const isFixedLayout = bookDoc.rendition?.layout === 'pre-paginated';
-    if (isFixedLayout) return;
+    if (!isFixedLayout && !appService) return;
     // A settings change is the moment a fresh download may start; let the
     // one-time "Downloading…" toast fire again for it.
     wordLensToastShownRef.current = false;
@@ -1356,7 +1362,15 @@ const FoliateViewer: React.FC<{
       if (!doc) continue;
       whenSelectionClears(doc, () => {
         const latest = getViewSettings(bookKey);
-        if (latest) void refreshSectionGlosses(doc, latest, buildWordLensCtx(bookLang));
+        if (!latest) return;
+        if (isFixedLayout) {
+          const learningWords = useVocabularyStore
+            .getState()
+            .getLearningAndMastered(vocabularyLang(bookLang)).learning;
+          refreshPdfVocabularyHighlights(doc, learningWords);
+        } else if (appService) {
+          void refreshSectionGlosses(doc, latest, buildWordLensCtx(bookLang));
+        }
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
