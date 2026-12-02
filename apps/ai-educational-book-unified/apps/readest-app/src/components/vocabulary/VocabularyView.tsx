@@ -29,6 +29,8 @@ import Dropdown from '@/components/Dropdown';
 import Menu from '@/components/Menu';
 import MenuItem from '@/components/MenuItem';
 import AnkiImportPanel from './AnkiImportPanel';
+import PdfVocabularyImporter from './PdfVocabularyImporter';
+import VocabularyReview from './VocabularyReview';
 import VocabularyDetail from './VocabularyDetail';
 import { useAnkiLink } from './useAnkiLink';
 
@@ -105,6 +107,8 @@ const VocabularyView: React.FC<VocabularyViewProps> = ({ onOpenBook }) => {
             <p className='not-eink:opacity-70 text-sm'>
               {_('Words you look up while reading appear here.')}
             </p>
+            <PdfVocabularyImporter appService={appService} />
+            <VocabularyReview entries={all} />
             {anki.available && (
               <button
                 type='button'
@@ -126,6 +130,8 @@ const VocabularyView: React.FC<VocabularyViewProps> = ({ onOpenBook }) => {
   return (
     <div className='flex h-full min-h-0 flex-col'>
       <div className='flex items-center gap-2 pb-3'>
+        <PdfVocabularyImporter appService={appService} />
+        <VocabularyReview entries={all} />
         <label className='eink-bordered bg-base-200 not-eink:focus-within:bg-base-300/60 eink:focus-within:ring-2 eink:focus-within:ring-base-content flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full px-3.5'>
           <MdSearch aria-hidden='true' className='text-base-content/50 h-5 w-5 shrink-0' />
           <input
