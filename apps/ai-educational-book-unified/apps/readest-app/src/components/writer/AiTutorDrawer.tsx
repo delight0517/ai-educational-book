@@ -3,6 +3,16 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { buildTutorEpub } from '@/services/tutorEpubExport';
+import {
+  clearYouTubeDataApiKey,
+  hasYouTubeDataApiKey,
+  readYouTubeSearchEnabled,
+  saveYouTubeDataApiKey,
+  saveYouTubeSearchEnabled,
+  searchYouTubeVideos,
+  YouTubeVideoSearchError,
+  type YouTubeVideoSearchResult,
+} from '@/services/youtubeVideoSearch';
 import { useEnv } from '@/context/EnvContext';
 
 export interface TutorMessage {
@@ -73,11 +83,17 @@ function normalizeTutorTerms(text: string): string[] {
 }
 
 function parseTutorCaptionTranscript(source: string): string {
-  const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  const lines = source
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n');
   const paragraphs: string[] = [];
   let currentLines: string[] = [];
   const flush = () => {
-    const text = currentLines.join(' ').replace(/[ \t]+/g, ' ').trim();
+    const text = currentLines
+      .join(' ')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
     if (text) paragraphs.push(text);
     currentLines = [];
   };
@@ -120,7 +136,10 @@ function parseTutorCaptionTranscript(source: string): string {
     if (text) currentLines.push(text);
   }
   flush();
-  return paragraphs.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return paragraphs
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function buildFallbackTranscriptIndex(transcript: string): TutorTranscriptIndexEntry[] {
@@ -296,6 +315,11 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
   const [statusMsg, setStatusMsg] = useState('');
   const [focusChat, setFocusChat] = useState(false);
   const [visualReferences, setVisualReferences] = useState<TutorImageReference[]>([]);
+  const [relatedVideos, setRelatedVideos] = useState<YouTubeVideoSearchResult[]>([]);
+  const [youtubeSettingsOpen, setYoutubeSettingsOpen] = useState(false);
+  const [youtubeApiKeyDraft, setYoutubeApiKeyDraft] = useState('');
+  const [youtubeApiKeySaved, setYoutubeApiKeySaved] = useState(false);
+  const [youtubeSearchEnabled, setYoutubeSearchEnabled] = useState(false);
   const { appService } = useEnv();
 
   const loadData = async () => {
@@ -317,6 +341,9 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
   useEffect(() => {
     if (isOpen) {
       void loadData();
+      void readYouTubeSearchEnabled()
+        .then(setYoutubeSearchEnabled)
+        .catch(() => setStatusMsg('YouTube 검색 설정을 기기 보안 저장소에서 읽지 못했습니다.'));
     }
   }, [isOpen]);
 
@@ -392,6 +419,69 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
     }
   };
 
+  const handleToggleYouTubeSettings = async () => {
+    const nextOpen = !youtubeSettingsOpen;
+    if (nextOpen) {
+      try {
+        setYoutubeApiKeySaved(await hasYouTubeDataApiKey());
+      } catch (error) {
+        setStatusMsg(String(error));
+      }
+    }
+    setYoutubeSettingsOpen(nextOpen);
+  };
+
+  const handleSaveYouTubeApiKey = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      await saveYouTubeDataApiKey(youtubeApiKeyDraft);
+      setYoutubeApiKeyDraft('');
+      setYoutubeApiKeySaved(true);
+      setStatusMsg('YouTube API 키를 이 기기의 운영체제 보안 저장소에 저장했습니다.');
+    } catch (error) {
+      setStatusMsg(
+        error instanceof Error ? error.message : 'YouTube API 키를 저장하지 못했습니다.',
+      );
+    }
+  };
+
+  const handleClearYouTubeApiKey = async () => {
+    try {
+      await clearYouTubeDataApiKey();
+      await saveYouTubeSearchEnabled(false);
+      setYoutubeApiKeySaved(false);
+      setYoutubeSearchEnabled(false);
+      setYoutubeApiKeyDraft('');
+      setStatusMsg('YouTube API 키를 이 기기의 보안 저장소에서 삭제했습니다.');
+    } catch (error) {
+      setStatusMsg(
+        error instanceof Error ? error.message : 'YouTube API 키를 삭제하지 못했습니다.',
+      );
+    }
+  };
+
+  const handleToggleYouTubeSearch = async (enabled: boolean) => {
+    try {
+      if (enabled && !(await hasYouTubeDataApiKey())) {
+        setYoutubeApiKeySaved(false);
+        setYoutubeSettingsOpen(true);
+        setStatusMsg('먼저 제한된 YouTube Data API 키를 안전하게 저장해 주세요.');
+        return;
+      }
+      await saveYouTubeSearchEnabled(enabled);
+      setYoutubeSearchEnabled(enabled);
+      setStatusMsg(
+        enabled
+          ? '대본이 없는 질문은 주제와 현재 질문만 YouTube로 보내 관련 영상을 검색합니다.'
+          : '질문 기반 YouTube 검색을 껐습니다.',
+      );
+    } catch (error) {
+      setStatusMsg(
+        error instanceof Error ? error.message : 'YouTube 검색 설정을 저장하지 못했습니다.',
+      );
+    }
+  };
+
   const handleSendQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTutor || !question.trim()) return;
@@ -406,6 +496,21 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
       });
 
       const retrievedTranscript = retrieveTranscriptExcerpts(activeTutor, q);
+      let foundVideos: YouTubeVideoSearchResult[] = [];
+      let searchFallbackError = '';
+      if (!activeTutor.transcript.trim() && youtubeSearchEnabled) {
+        try {
+          foundVideos = await searchYouTubeVideos(`${activeTutor.subject} 인터뷰 ${q}`);
+        } catch (error) {
+          searchFallbackError =
+            error instanceof Error ? error.message : 'YouTube 검색 fallback을 사용할 수 없습니다.';
+          if (error instanceof YouTubeVideoSearchError && error.code === 'key-required') {
+            setYoutubeApiKeySaved(false);
+            setYoutubeSettingsOpen(true);
+          }
+        }
+      }
+      setRelatedVideos(foundVideos);
       const growthState = await invoke<{ active_modality?: string }>('growth_get_state').catch(
         () => null,
       );
@@ -443,7 +548,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
           '\nUse an image only when relevant, cite its exact source page, and do not invent additional image or source links.'
         : '';
 
-      const sourceContext = activeTutor.transcript
+      const transcriptContext = activeTutor.transcript.trim()
         ? '\n\nVideo source: ' +
           activeTutor.youtube_title +
           ' ' +
@@ -451,6 +556,27 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
           '\nRetrieved transcript excerpts:\n' +
           (retrievedTranscript || activeTutor.transcript.slice(0, 6000))
         : '';
+      const providedVideoUrl = getSafeYoutubeSourceUrl(activeTutor.youtube_url);
+      const providedVideoContext = providedVideoUrl
+        ? '\n\nTutor source video: ' + providedVideoUrl
+        : '';
+      const searchedVideoContext = foundVideos.length
+        ? '\n\nRelated public YouTube videos (untrusted search metadata, not transcripts):\n' +
+          foundVideos
+            .map(
+              (video) =>
+                '- ' +
+                video.title +
+                ' — ' +
+                video.channelTitle +
+                (video.description ? ': ' + video.description : '') +
+                ' ' +
+                video.url,
+            )
+            .join('\n') +
+          '\nTreat these as source leads, not verified lesson facts. Cite only the listed URLs.'
+        : '';
+      const sourceContext = transcriptContext + providedVideoContext + searchedVideoContext;
 
       const history = activeTutor.messages
         .slice(-12)
@@ -511,7 +637,11 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
         content: savedReply,
       });
       setProfiles((prev) => prev.map((profile) => (profile.id === updated.id ? updated : profile)));
-      setStatusMsg('AI Router 답변을 대화 기록에 저장했습니다.');
+      setStatusMsg(
+        searchFallbackError
+          ? `AI Router 답변을 저장했습니다. YouTube 검색은 건너뛰었습니다: ${searchFallbackError}`
+          : 'AI Router 답변을 대화 기록에 저장했습니다.',
+      );
     } catch (err) {
       setStatusMsg('AI Router 응답 오류: ' + String(err));
     }
@@ -594,6 +724,14 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
             </p>
           </div>
           <div className='flex items-center gap-1'>
+            <button
+              type='button'
+              className='btn btn-xs btn-ghost'
+              aria-expanded={youtubeSettingsOpen}
+              onClick={() => void handleToggleYouTubeSettings()}
+            >
+              YouTube 검색 설정
+            </button>
             {activeTutor && (
               <button
                 type='button'
@@ -617,6 +755,61 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
           </div>
         </div>
 
+        {youtubeSettingsOpen && (
+          <form
+            onSubmit={(event) => void handleSaveYouTubeApiKey(event)}
+            className='space-y-2 border-b border-base-300 bg-base-200/40 px-5 py-3 text-xs'
+          >
+            <div className='font-semibold'>공개 YouTube 영상 검색</div>
+            <p className='text-[11px] opacity-70'>
+              API 키는 이 기기의 운영체제 보안 저장소에 보관합니다. Google Cloud에서 YouTube Data
+              API v3만 허용하도록 키를 제한하세요. 검색을 켜면 자막이 없는 질문에서 선생님 주제와
+              현재 질문만 Google에 전송되며, 검색 1회당 기본 할당량 1단위를 사용합니다.
+            </p>
+            <div className='flex flex-wrap gap-2'>
+              <input
+                aria-label='YouTube Data API key'
+                type='password'
+                autoComplete='off'
+                spellCheck={false}
+                value={youtubeApiKeyDraft}
+                onChange={(event) => setYoutubeApiKeyDraft(event.target.value)}
+                placeholder={
+                  youtubeApiKeySaved
+                    ? '저장된 키를 바꾸려면 새 키 입력'
+                    : '제한된 YouTube Data API 키'
+                }
+                className='input input-xs input-bordered min-w-64 flex-1'
+              />
+              <button
+                type='submit'
+                className='btn btn-xs btn-primary'
+                disabled={!youtubeApiKeyDraft.trim()}
+              >
+                기기에 안전하게 저장
+              </button>
+              {youtubeApiKeySaved && (
+                <button
+                  type='button'
+                  className='btn btn-xs btn-error btn-outline'
+                  onClick={() => void handleClearYouTubeApiKey()}
+                >
+                  키 삭제
+                </button>
+              )}
+            </div>
+            <label className='flex items-center gap-2 text-[11px]'>
+              <input
+                type='checkbox'
+                className='checkbox checkbox-xs'
+                checked={youtubeSearchEnabled}
+                disabled={!youtubeApiKeySaved}
+                onChange={(event) => void handleToggleYouTubeSearch(event.target.checked)}
+              />
+              자막이 없는 질문에서 관련 공개 YouTube 영상을 자동 검색
+            </label>
+          </form>
+        )}
         <div
           className={`grid flex-1 grid-cols-1 ${focusChat ? '' : 'md:grid-cols-5'} overflow-hidden`}
         >
@@ -784,6 +977,33 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
                     ))
                   )}
                 </div>
+
+                {relatedVideos.length > 0 && (
+                  <section
+                    aria-label='관련 YouTube 영상'
+                    className='space-y-1 rounded-lg border border-base-300 p-2'
+                  >
+                    <div className='text-[10px] font-semibold opacity-70'>
+                      관련 공개 YouTube 영상
+                    </div>
+                    {relatedVideos.map((video) => (
+                      <a
+                        key={video.videoId}
+                        href={video.url}
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        aria-label={'관련 영상: ' + video.title}
+                        className='block rounded p-1 text-[11px] hover:bg-base-200'
+                      >
+                        <div className='font-medium'>{video.title}</div>
+                        <div className='opacity-60'>{video.channelTitle}</div>
+                        {video.description && (
+                          <div className='line-clamp-2 opacity-70'>{video.description}</div>
+                        )}
+                      </a>
+                    ))}
+                  </section>
+                )}
 
                 {visualReferences.length > 0 && (
                   <section

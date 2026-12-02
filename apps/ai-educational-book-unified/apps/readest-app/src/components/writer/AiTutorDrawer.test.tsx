@@ -1,13 +1,32 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke, saveFile, routeModality } = vi.hoisted(() => ({
+const {
+  invoke,
+  saveFile,
+  routeModality,
+  routeYoutubeSearchEnabled,
+  routeYoutubeApiKey,
+  secureGet,
+  secureSet,
+  secureClear,
+} = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveFile: vi.fn(),
   routeModality: { value: 'visual_diagram' },
+  routeYoutubeSearchEnabled: { value: false },
+  routeYoutubeApiKey: { value: null as string | null },
+  secureGet: vi.fn(),
+  secureSet: vi.fn(),
+  secureClear: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('@/context/EnvContext', () => ({ useEnv: () => ({ appService: { saveFile } }) }));
+vi.mock('@/utils/bridge', () => ({
+  getSecureItem: secureGet,
+  setSecureItem: secureSet,
+  clearSecureItem: secureClear,
+}));
 
 import AiTutorDrawer, { type TutorProfile } from './AiTutorDrawer';
 
@@ -33,6 +52,32 @@ describe('AiTutorDrawer', () => {
 
   beforeEach(() => {
     invoke.mockReset();
+    routeYoutubeSearchEnabled.value = false;
+    routeYoutubeApiKey.value = null;
+    secureGet.mockReset().mockImplementation(async ({ key }: { key: string }) => {
+      if (key === 'aieb.youtube-search-enabled.v1') {
+        return { value: routeYoutubeSearchEnabled.value ? 'enabled' : 'disabled' };
+      }
+      if (key === 'aieb.youtube-data-api-key.v1')
+        return { value: routeYoutubeApiKey.value ?? undefined };
+      return { value: undefined };
+    });
+    secureSet
+      .mockReset()
+      .mockImplementation(async ({ key, value }: { key: string; value: string }) => {
+        if (key === 'aieb.youtube-search-enabled.v1') {
+          routeYoutubeSearchEnabled.value = value === 'enabled';
+        }
+        if (key === 'aieb.youtube-data-api-key.v1') routeYoutubeApiKey.value = value;
+        return { success: true };
+      });
+    secureClear.mockReset().mockImplementation(async ({ key }: { key: string }) => {
+      if (key === 'aieb.youtube-data-api-key.v1') routeYoutubeApiKey.value = null;
+      return { success: true };
+    });
+    tutor.transcript =
+      '강의 개요입니다.\n\n경사 하강법은 가중치를 조금씩 조정해 손실을 줄입니다.\n\n관계없는 다른 주제입니다.';
+    tutor.messages = [{ role: 'assistant', content: '강의 내용을 불러왔습니다.', created_unix: 1 }];
     tutor.transcript_index = [];
     tutor.youtube_url = 'https://www.youtube.com/watch?v=lesson-1';
     saveFile.mockReset();
@@ -351,14 +396,13 @@ describe('AiTutorDrawer', () => {
     });
     expect(await screen.findByText('VTT, SRT 또는 TXT 자막 파일을 선택해 주세요.')).toBeTruthy();
     expect(
-      (screen.getByPlaceholderText(
-        '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
-      ) as HTMLTextAreaElement).value,
+      (
+        screen.getByPlaceholderText(
+          '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
+        ) as HTMLTextAreaElement
+      ).value,
     ).toBe('');
-    expect(invoke).not.toHaveBeenCalledWith(
-      'studio_save_tutor_profile',
-      expect.anything(),
-    );
+    expect(invoke).not.toHaveBeenCalledWith('studio_save_tutor_profile', expect.anything());
   });
 
   it('does not render a source link for non-YouTube or insecure URLs', async () => {
@@ -446,7 +490,9 @@ describe('AiTutorDrawer', () => {
       '유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)',
     ) as HTMLTextAreaElement;
     await waitFor(() => {
-      expect(transcriptInput.value).toBe('오늘은 경사 하강법을 봅니다.\n기울기를 따라 손실을 줄입니다.');
+      expect(transcriptInput.value).toBe(
+        '오늘은 경사 하강법을 봅니다.\n기울기를 따라 손실을 줄입니다.',
+      );
     });
 
     fireEvent.change(screen.getByPlaceholderText('선생님 이름 (예: 파인만)'), {
@@ -470,5 +516,90 @@ describe('AiTutorDrawer', () => {
         }),
       );
     });
+  });
+
+  it('saves a YouTube API key through the OS secure store without echoing it', async () => {
+    const key = 'AIzaSyExampleRestrictedPublicApiKey123';
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    await screen.findByText('파인만 · 물리학');
+
+    fireEvent.click(screen.getByRole('button', { name: 'YouTube 검색 설정' }));
+    const input = await screen.findByLabelText('YouTube Data API key');
+    fireEvent.change(input, { target: { value: key } });
+    fireEvent.click(screen.getByRole('button', { name: '기기에 안전하게 저장' }));
+
+    await waitFor(() => {
+      expect(secureSet).toHaveBeenCalledWith({
+        key: 'aieb.youtube-data-api-key.v1',
+        value: key,
+      });
+    });
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText(key)).toBeNull();
+  });
+
+  it('uses opt-in YouTube search when a tutor has no transcript and cites the results', async () => {
+    routeYoutubeSearchEnabled.value = true;
+    routeYoutubeApiKey.value = 'AIzaSyExampleRestrictedPublicApiKey123';
+    routeModality.value = 'socratic_dialogue';
+    tutor.transcript = '';
+    tutor.messages = [{ role: 'assistant', content: 'PRIVATE_CHAT_MARKER', created_unix: 1 }];
+    routerFetch.mockImplementation(async (input: string | URL) => {
+      if (String(input).startsWith('https://www.googleapis.com/youtube/v3/search')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: { videoId: 'abcdefghijk' },
+                snippet: {
+                  title: '인터뷰 핵심',
+                  description: '기울기를 설명하는 인터뷰',
+                  channelTitle: '교육 채널',
+                  publishedAt: '2026-12-02T00:00:00Z',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '기울기의 의미를 확인해 봅시다.' } }],
+        }),
+      } as Response;
+    });
+
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    await screen.findByText('파인만 · 물리학');
+    await waitFor(() => expect(secureGet).toHaveBeenCalled());
+    fireEvent.change(screen.getByPlaceholderText('파인만에게 질문하기...'), {
+      target: { value: '경사 하강법 설명' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '전송' }));
+
+    expect(await screen.findByRole('link', { name: '관련 영상: 인터뷰 핵심' })).toBeTruthy();
+    const searchCall = routerFetch.mock.calls.find(([input]) =>
+      String(input).startsWith('https://www.googleapis.com/youtube/v3/search'),
+    );
+    expect(searchCall).toBeTruthy();
+    const searchUrl = new URL(String(searchCall?.[0]));
+    expect(searchUrl.searchParams.get('q')).toBe('물리학 인터뷰 경사 하강법 설명');
+    expect(searchUrl.searchParams.has('key')).toBe(false);
+    expect(new Headers(searchCall?.[1]?.headers).get('X-Goog-Api-Key')).toBe(
+      'AIzaSyExampleRestrictedPublicApiKey123',
+    );
+    expect(searchUrl.searchParams.get('q')).not.toContain('PRIVATE_CHAT_MARKER');
+    const routerCall = routerFetch.mock.calls.find(([input]) =>
+      String(input).startsWith('http://127.0.0.1:18880/v1/chat/completions'),
+    );
+    const routerBody = JSON.parse(String(routerCall?.[1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(routerBody.messages[0]?.content).toContain(
+      'https://www.youtube.com/watch?v=abcdefghijk',
+    );
   });
 });
