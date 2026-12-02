@@ -13,6 +13,12 @@ import {
   YouTubeVideoSearchError,
   type YouTubeVideoSearchResult,
 } from '@/services/youtubeVideoSearch';
+import {
+  connectYouTubeCaptionAccount,
+  disconnectYouTubeCaptionAccount,
+  hasYouTubeCaptionAccount,
+  importEditableYouTubeCaption,
+} from '@/services/youtubeCaptionConnection';
 import { useEnv } from '@/context/EnvContext';
 
 export interface TutorMessage {
@@ -311,6 +317,7 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
   const [youtubeTitle, setYoutubeTitle] = useState('');
   const [transcript, setTranscript] = useState('');
   const [captionLoading, setCaptionLoading] = useState(false);
+  const [youtubeCaptionConnected, setYoutubeCaptionConnected] = useState(false);
   const [question, setQuestion] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [focusChat, setFocusChat] = useState(false);
@@ -419,11 +426,65 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
     }
   };
 
+  const handleConnectYouTubeCaptions = async () => {
+    setCaptionLoading(true);
+    try {
+      await connectYouTubeCaptionAccount();
+      setYoutubeCaptionConnected(true);
+      setStatusMsg('YouTube 캡션 계정이 이 기기에 안전하게 연결되었습니다.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'YouTube 계정을 연결하지 못했습니다.');
+    } finally {
+      setCaptionLoading(false);
+    }
+  };
+
+  const handleDisconnectYouTubeCaptions = async () => {
+    setCaptionLoading(true);
+    try {
+      await disconnectYouTubeCaptionAccount();
+      setYoutubeCaptionConnected(false);
+      setStatusMsg('이 기기에 저장된 YouTube 캡션 토큰을 삭제했습니다. Google 계정 권한은 Google 계정 설정에서 별도로 해제할 수 있습니다.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'YouTube 연결을 해제하지 못했습니다.');
+    } finally {
+      setCaptionLoading(false);
+    }
+  };
+
+  const handleImportYouTubeCaptions = async () => {
+    setCaptionLoading(true);
+    try {
+      const result = await importEditableYouTubeCaption(youtubeUrl);
+      const parsedTranscript = parseTutorCaptionTranscript(result.transcript);
+      if (!parsedTranscript) {
+        setStatusMsg('YouTube 응답에서 자막 문장을 찾지 못했습니다.');
+        return;
+      }
+      setTranscript(parsedTranscript);
+      setStatusMsg(result.language + ' 자막 ' + parsedTranscript.length + '자를 대본에 가져왔습니다. 검색 50 + 다운로드 200 할당량 단위를 사용했습니다.');
+    } catch (error) {
+      setStatusMsg(error instanceof Error ? error.message : 'YouTube 자막을 가져오지 못했습니다.');
+    } finally {
+      setCaptionLoading(false);
+    }
+  };
+
   const handleToggleYouTubeSettings = async () => {
     const nextOpen = !youtubeSettingsOpen;
     if (nextOpen) {
       try {
-        setYoutubeApiKeySaved(await hasYouTubeDataApiKey());
+        const [keyResult, captionResult] = await Promise.allSettled([
+          hasYouTubeDataApiKey(),
+          hasYouTubeCaptionAccount(),
+        ]);
+        setYoutubeApiKeySaved(keyResult.status === 'fulfilled' ? keyResult.value : false);
+        setYoutubeCaptionConnected(
+          captionResult.status === 'fulfilled' ? captionResult.value : false,
+        );
+        if (keyResult.status === 'rejected' || captionResult.status === 'rejected') {
+          setStatusMsg('일부 YouTube 연결 상태를 읽지 못했습니다.');
+        }
       } catch (error) {
         setStatusMsg(String(error));
       }
@@ -766,6 +827,47 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
               API v3만 허용하도록 키를 제한하세요. 검색을 켜면 자막이 없는 질문에서 선생님 주제와
               현재 질문만 Google에 전송되며, 검색 1회당 기본 할당량 1단위를 사용합니다.
             </p>
+            <div className='space-y-2 rounded-lg border border-base-300 p-2'>
+              <div className='font-semibold'>내 영상 자막 가져오기</div>
+              <p className='text-[11px] opacity-70'>
+                Google 계정 연결은 YouTube 영상·평가·댓글·자막을 보고 수정하거나 삭제할 수 있는 넓은 권한을 요청합니다.
+                이 앱은 자막 목록과 다운로드만 호출하며, 계정에서 편집할 수 있는 영상만 지원합니다. 가져올 때마다 YouTube
+                할당량 250단위(목록 50 + 다운로드 200)를 사용합니다. 권한 세부 내용은{' '}
+                <a
+                  className='link'
+                  href='https://developers.google.com/identity/protocols/oauth2/scopes#youtube'
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  Google 공식 범위 설명
+                </a>
+                에서 확인할 수 있습니다.
+              </p>
+              <div className='flex flex-wrap gap-2'>
+                {youtubeCaptionConnected ? (
+                  <button
+                    type='button'
+                    className='btn btn-xs btn-error btn-outline'
+                    disabled={captionLoading}
+                    onClick={() => void handleDisconnectYouTubeCaptions()}
+                  >
+                    이 기기 연결 해제
+                  </button>
+                ) : (
+                  <button
+                    type='button'
+                    className='btn btn-xs btn-primary'
+                    disabled={captionLoading}
+                    onClick={() => void handleConnectYouTubeCaptions()}
+                  >
+                    Google YouTube 계정 연결
+                  </button>
+                )}
+                <span className='self-center text-[10px] opacity-60'>
+                  {youtubeCaptionConnected ? '이 기기에서 연결됨' : '사용자가 버튼을 눌렀을 때만 로그인합니다.'}
+                </span>
+              </div>
+            </div>
             <div className='flex flex-wrap gap-2'>
               <input
                 aria-label='YouTube Data API key'
@@ -897,6 +999,14 @@ export default function AiTutorDrawer({ isOpen, onClose, onExportAsBook }: AiTut
                       className='file-input file-input-xs file-input-bordered'
                     />
                   </label>
+                  <button
+                    type='button'
+                    className='btn btn-xs btn-outline w-full'
+                    disabled={captionLoading || !youtubeCaptionConnected || !youtubeUrl.trim()}
+                    onClick={() => void handleImportYouTubeCaptions()}
+                  >
+                    {captionLoading ? '자막 가져오는 중…' : '편집 가능한 YouTube 영상에서 자막 가져오기 · 할당량 250'}
+                  </button>
                   <button type='submit' className='btn btn-xs btn-primary w-full'>
                     선생님 저장 (AI Router)
                   </button>

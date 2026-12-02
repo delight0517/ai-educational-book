@@ -2,8 +2,22 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TutorProfile } from '@/components/writer/AiTutorDrawer';
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, captionAuth } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  captionAuth: {
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    hasAccount: vi.fn(),
+    importCaptions: vi.fn(),
+  },
+}));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('@/services/youtubeCaptionConnection', () => ({
+  connectYouTubeCaptionAccount: captionAuth.connect,
+  disconnectYouTubeCaptionAccount: captionAuth.disconnect,
+  hasYouTubeCaptionAccount: captionAuth.hasAccount,
+  importEditableYouTubeCaption: captionAuth.importCaptions,
+}));
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => ({ appService: null }),
 }));
@@ -34,6 +48,13 @@ describe('AiTutorDrawer', () => {
 
   beforeEach(() => {
     currentProfile = structuredClone(initialProfile);
+    captionAuth.connect.mockReset().mockResolvedValue(undefined);
+    captionAuth.disconnect.mockReset().mockResolvedValue(undefined);
+    captionAuth.hasAccount.mockReset().mockResolvedValue(false);
+    captionAuth.importCaptions.mockReset().mockResolvedValue({
+      language: 'ko',
+      transcript: ['WEBVTT', '', '00:00:00.000 --> 00:00:01.000', '관성은 물체의 운동 상태를 유지하는 성질입니다.'].join('\n'),
+    });
     invoke.mockReset();
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
       if (command === 'studio_list_tutor_profiles') return [currentProfile];
@@ -102,5 +123,39 @@ describe('AiTutorDrawer', () => {
     });
     expect(payload.messages[0]?.content).toContain('Video source: 관성의 기초');
     expect(payload.messages[0]?.content).toContain('관성이라고 한다');
+  });
+
+  it('shows the permission boundary and starts OAuth only after the user clicks Connect', async () => {
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'YouTube 검색 설정' }));
+
+    expect(await screen.findByText(/YouTube 영상·평가·댓글·자막/)).toBeTruthy();
+    expect(screen.getByText(/할당량 250단위/)).toBeTruthy();
+    expect(captionAuth.connect).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Google YouTube 계정 연결' }));
+    await waitFor(() => expect(captionAuth.connect).toHaveBeenCalledTimes(1));
+  });
+
+  it('imports captions only after a connected account and an explicit click', async () => {
+    captionAuth.hasAccount.mockResolvedValue(true);
+    render(<AiTutorDrawer isOpen onClose={vi.fn()} onExportAsBook={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'YouTube 검색 설정' }));
+    expect(await screen.findByText('이 기기에서 연결됨')).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText('YouTube URL (선택)'), {
+      target: { value: 'https://www.youtube.com/watch?v=abcdefghijk' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /편집 가능한 YouTube 영상에서 자막 가져오기/ }));
+
+    await waitFor(() =>
+      expect(captionAuth.importCaptions).toHaveBeenCalledWith(
+        'https://www.youtube.com/watch?v=abcdefghijk',
+      ),
+    );
+    expect(
+      (screen.getByPlaceholderText('유튜브 대본 / 인터뷰 텍스트 (1년 TTL 자동 관리)') as HTMLTextAreaElement)
+        .value,
+    ).toContain('관성은 물체의 운동 상태를 유지하는 성질입니다.');
   });
 });
