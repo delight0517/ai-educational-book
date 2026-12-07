@@ -42,6 +42,12 @@ mod linux_display;
 #[cfg(all(target_os = "linux", any(feature = "cef", test)))]
 mod linux_single_instance;
 mod library_manager;
+mod collab_book;
+mod recall_engine;
+mod aieb_studio_engine;
+mod aieb_growth_engine;
+mod aieb_activity_tracker;
+mod aieb_second_brain;
 mod localsend;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -457,6 +463,208 @@ fn is_updater_disabled() -> bool {
     updater_disabled()
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+async fn aieb_install_release_update(
+    app: tauri::AppHandle,
+    download_url: String,
+    version: String,
+    tag_name: String,
+) -> Result<String, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
+    const MIN_INSTALLER_BYTES: usize = 80 * 1024 * 1024;
+
+    let tag_version = tag_name
+        .strip_prefix("unified-")
+        .or_else(|| tag_name.strip_prefix('v'))
+        .ok_or_else(|| "공식 릴리스 태그 형식이 올바르지 않습니다.".to_string())?;
+    if tag_version != version
+        || tag_name.is_empty()
+        || !tag_name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '+'))
+    {
+        return Err("업데이트 버전이 공식 릴리스와 일치하지 않습니다.".to_string());
+    }
+
+    let release_base =
+        "https://github.com/delight0517/ai-educational-book/releases/download";
+    let expected_url = format!(
+        "{release_base}/{tag_name}/AI-Educational-Book-Setup.exe"
+    );
+    if download_url != expected_url {
+        return Err("공식 AIEB 설치 파일 주소가 아닙니다.".to_string());
+    }
+
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| "현재 Windows 사용자 설치 위치를 확인할 수 없습니다.".to_string())?;
+    let install_root = std::path::PathBuf::from(local_app_data).join("AI Educational Book");
+    let installed_exe = install_root.join("AiEducationalBook.exe");
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("실행 경로 확인 실패: {e}"))?
+        .canonicalize()
+        .map_err(|e| format!("현재 설치본 확인 실패: {e}"))?;
+    let canonical_exe = installed_exe
+        .canonicalize()
+        .map_err(|e| format!("정본 설치본을 찾지 못했습니다: {e}"))?;
+    if !current_exe
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&canonical_exe.to_string_lossy())
+    {
+        return Err(
+            "이 AIEB 사본은 정본 설치 위치에 있지 않습니다. 공식 설치 파일로 정본 설치를 먼저 복구해 주세요."
+                .to_string(),
+        );
+    }
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let stage_root = std::env::temp_dir().join(format!(
+        "AiebInAppUpdate-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&stage_root)
+        .map_err(|e| format!("업데이트 임시 공간을 만들지 못했습니다: {e}"))?;
+
+    let result = async {
+        let client = reqwest::Client::builder()
+            .user_agent("AI-Educational-Book-Updater/1.0")
+            .timeout(std::time::Duration::from_secs(10 * 60))
+            .build()
+            .map_err(|e| format!("HTTP 클라이언트 오류: {e}"))?;
+
+        let checksum_url = format!("{release_base}/{tag_name}/SHA256SUMS.txt");
+        let checksum_response = client
+            .get(&checksum_url)
+            .send()
+            .await
+            .map_err(|e| format!("공식 체크섬을 가져오지 못했습니다: {e}"))?;
+        if !checksum_response.status().is_success() {
+            return Err(format!(
+                "공식 체크섬 요청이 실패했습니다: HTTP {}",
+                checksum_response.status()
+            ));
+        }
+        if checksum_response
+            .content_length()
+            .is_some_and(|size| size > 64 * 1024)
+        {
+            return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
+        }
+        let checksum_bytes = checksum_response
+            .bytes()
+            .await
+            .map_err(|e| format!("공식 체크섬을 읽지 못했습니다: {e}"))?;
+        if checksum_bytes.len() > 64 * 1024 {
+            return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
+        }
+        let checksum_text = String::from_utf8_lossy(&checksum_bytes);
+        let expected_hash = checksum_text
+            .lines()
+            .find_map(|line| {
+                let mut columns = line.split_whitespace();
+                let hash = columns.next()?;
+                let name = columns.next()?.trim_start_matches('*');
+                (name.eq_ignore_ascii_case("AI-Educational-Book-Setup.exe")
+                    && hash.len() == 64
+                    && hash.chars().all(|ch| ch.is_ascii_hexdigit()))
+                .then(|| hash.to_ascii_lowercase())
+            })
+            .ok_or_else(|| "공식 체크섬에 설치 파일 항목이 없습니다.".to_string())?;
+
+        let response = client
+            .get(&download_url)
+            .send()
+            .await
+            .map_err(|e| format!("설치 파일 다운로드 실패: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "설치 파일 서버 응답 오류: HTTP {}",
+                response.status()
+            ));
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_INSTALLER_BYTES)
+        {
+            return Err("설치 파일이 허용된 최대 크기를 초과했습니다.".to_string());
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| format!("설치 파일을 읽지 못했습니다: {e}"))?;
+        if bytes.len() < MIN_INSTALLER_BYTES || bytes.len() as u64 > MAX_INSTALLER_BYTES {
+            return Err("다운로드한 설치 파일의 크기가 올바르지 않습니다.".to_string());
+        }
+
+        let installer_path = stage_root.join("AI-Educational-Book-Setup.exe");
+        let mut installer = std::fs::File::create(&installer_path)
+            .map_err(|e| format!("임시 설치 파일 생성 실패: {e}"))?;
+        installer
+            .write_all(&bytes)
+            .map_err(|e| format!("임시 설치 파일 저장 실패: {e}"))?;
+        installer
+            .sync_all()
+            .map_err(|e| format!("임시 설치 파일 기록 확인 실패: {e}"))?;
+
+        let verify_script = stage_root.join("verify-installer.ps1");
+        std::fs::write(
+            &verify_script,
+            "param([string]$Path)\n(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash\n",
+        )
+        .map_err(|e| format!("설치 파일 검증 스크립트 생성 실패: {e}"))?;
+        let hash_output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(&verify_script)
+            .arg(&installer_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("설치 파일 검증기를 시작하지 못했습니다: {e}"))?;
+        if !hash_output.status.success() {
+            return Err("설치 파일 체크섬을 계산하지 못했습니다.".to_string());
+        }
+        let actual_hash = String::from_utf8_lossy(&hash_output.stdout)
+            .trim()
+            .to_ascii_lowercase();
+        if actual_hash != expected_hash {
+            return Err("설치 파일 체크섬이 공식 릴리스와 일치하지 않습니다.".to_string());
+        }
+
+        let parent_pid = std::process::id().to_string();
+        let mut helper = std::process::Command::new(&installer_path);
+        helper
+            .args(["--app-update", "--parent-pid", &parent_pid, "--version", &version])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("내부 설치 작업을 시작하지 못했습니다: {e}"))?;
+
+        Ok::<(), String>(())
+    }
+    .await;
+
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&stage_root);
+        return Err(error);
+    }
+
+    let app_to_exit = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        app_to_exit.exit(0);
+    });
+
+    Ok(format!(
+        "공식 v{version} 설치 파일을 검증했습니다. AIEB가 안전하게 종료된 뒤 내부 업데이트를 적용하고 다시 엽니다."
+    ))
+}
+
 // Record the WebView engine/version so Sentry events can be correlated with
 // the WebView build. Chromium's UA-Reduction freezes the User-Agent to a stub
 // on Windows WebView2 (e.g. "152.0.0.0"), so prefer the version reported by
@@ -675,6 +883,8 @@ pub fn run() {
             get_webview_version,
             #[cfg(desktop)]
             is_updater_disabled,
+            #[cfg(target_os = "windows")]
+            aieb_install_release_update,
             allow_paths_in_scopes,
             cover_thumbnail::optimize_cover_thumbnails,
             #[cfg(target_os = "windows")]
@@ -712,6 +922,18 @@ pub fn run() {
             publish_bridge::get_only_chat_endpoint,
             #[cfg(desktop)]
             publish_bridge::publish_to_brunch_via_3f,
+            #[cfg(desktop)]
+            publish_bridge::open_url_in_3f,
+            #[cfg(desktop)]
+            publish_bridge::get_3f_browser_status,
+            #[cfg(desktop)]
+            publish_bridge::search_google_images,
+            #[cfg(desktop)]
+            publish_bridge::ai_router_proxy,
+            #[cfg(desktop)]
+            publish_bridge::get_ai_setup_status,
+            #[cfg(desktop)]
+            publish_bridge::install_or_setup_ai_app,
             browser_fetch::fetch_web_browser_resource,
             media_proxy::get_media_proxy_base,
             media_proxy::get_media_file_url,
@@ -729,6 +951,68 @@ pub fn run() {
             library_manager::launch_selah_app,
             library_manager::launch_millie_app,
             library_manager::get_user_afk_status,
+            library_manager::get_ai_router_github_status,
+            library_manager::publish_note_to_github_via_router,
+            library_manager::open_ai_router_dashboard,
+            collab_book::bluecloud_login,
+            collab_book::bluecloud_get_session,
+            collab_book::bluecloud_logout,
+            collab_book::bluecloud_notes_sync,
+            collab_book::bluecloud_push_github_release,
+            collab_book::collab_init_from_markdown,
+            collab_book::collab_edit_block,
+            collab_book::collab_insert_block,
+            collab_book::collab_delete_block,
+            collab_book::collab_add_feedback,
+            collab_book::collab_toggle_feedback_resolved,
+            collab_book::collab_paginate_book,
+            collab_book::collab_export_markdown,
+            collab_book::collab_sync_bluecloud,
+            collab_book::collab_create_shared_note_invite,
+            collab_book::collab_join_shared_note,
+            collab_book::collab_sync_shared_note,
+            collab_book::collab_update_shared_permission,
+            recall_engine::recall_generate_cues,
+            recall_engine::recall_grade_quick_answer,
+            recall_engine::recall_submit_quiz_quality,
+            recall_engine::recall_get_saved_quizzes,
+            recall_engine::recall_save_ai_quizzes,
+            recall_engine::recall_evaluate_coverage,
+            recall_engine::recall_submit_attempt,
+            recall_engine::recall_get_records,
+            recall_engine::recall_get_due_summary,
+            recall_engine::recall_plan_quiz_from_chat,
+            aieb_studio_engine::studio_get_parity_report,
+            aieb_studio_engine::studio_save_image_asset,
+            aieb_studio_engine::studio_index_wikilinks,
+            aieb_studio_engine::studio_list_tutor_profiles,
+            aieb_studio_engine::studio_save_tutor_profile,
+            aieb_studio_engine::studio_append_tutor_message,
+            aieb_studio_engine::studio_prune_expired_tutor_notes,
+            aieb_studio_engine::studio_select_best_tutor_model,
+            aieb_studio_engine::studio_export_tutor_book,
+            aieb_growth_engine::growth_get_state,
+            aieb_growth_engine::growth_upsert_skill,
+            aieb_growth_engine::growth_toggle_checklist,
+            aieb_growth_engine::growth_detect_and_log_activity,
+            aieb_growth_engine::growth_ingest_selah_sermon,
+            aieb_growth_engine::growth_record_learning_feedback,
+            aieb_growth_engine::growth_filter_recall_candidates_cmd,
+            aieb_growth_engine::growth_complete_forest_quest,
+            aieb_growth_engine::growth_get_village_state,
+            aieb_growth_engine::growth_read_secom_profile,
+            aieb_activity_tracker::growth_get_activity_time,
+            aieb_second_brain::aieb_knowledge_get_workspace,
+            aieb_second_brain::aieb_knowledge_capture,
+            aieb_second_brain::aieb_knowledge_delete_card,
+            aieb_second_brain::aieb_knowledge_update_card,
+            aieb_second_brain::aieb_knowledge_distill,
+            aieb_second_brain::aieb_knowledge_add_link,
+            aieb_second_brain::aieb_knowledge_set_draft,
+            aieb_second_brain::aieb_knowledge_migrate_legacy_navigator,
+            aieb_second_brain::aieb_knowledge_local_suggestions,
+            aieb_second_brain::aieb_knowledge_set_profile,
+            aieb_second_brain::aieb_knowledge_export_draft,
             localsend::commands::localsend_cancel_receive,
             localsend::commands::localsend_send_files,
             localsend::commands::localsend_cancel_send,
@@ -770,14 +1054,30 @@ pub fn run() {
         tauri_plugin_single_instance::Builder::new()
             .callback(move |app, argv, cwd| {
                 if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
                     let _ = window.set_focus();
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = window.hwnd() {
+                        use ::windows::Win32::Foundation::HWND;
+                        use ::windows::Win32::UI::WindowsAndMessaging::{
+                            SetForegroundWindow, ShowWindow, SW_RESTORE,
+                        };
+                        unsafe {
+                            let _ = ShowWindow(HWND(hwnd.0), SW_RESTORE);
+                            let _ = SetForegroundWindow(HWND(hwnd.0));
+                        }
+                    }
+                } else {
+                    log::warn!("single-instance triggered but main window is missing; exiting stale process");
+                    app.exit(0);
+                    return;
                 }
                 let files = get_files_from_argv(argv.clone());
                 if !files.is_empty() {
                     allow_file_in_scopes(app, files.clone());
                 }
-                app.emit("single-instance", SingleInstancePayload { args: argv, cwd })
-                    .unwrap();
+                let _ = app.emit("single-instance", SingleInstancePayload { args: argv, cwd });
             })
             .dbus_id(SINGLE_INSTANCE_DBUS_ID.to_owned())
             .build(),
@@ -836,6 +1136,10 @@ pub fn run() {
 
     builder
         .setup(|#[allow(unused_variables)] app| {
+            #[cfg(target_os = "windows")]
+            if let Err(error) = aieb_activity_tracker::start(app.handle().clone()) {
+                log::error!("Failed to start AIEB study-time tracker: {error}");
+            }
             // When running with the webdriver feature (E2E/integration tests),
             // grant all default permissions to remote URLs (http://127.0.0.1:*)
             // so that Vitest browser-mode tests can call plugin commands.
@@ -1026,7 +1330,7 @@ pub fn run() {
             let win_builder = {
                 let mut builder = win_builder
                     .decorations(false)
-                    .visible(false)
+                    .visible(true)
                     .always_on_top(false)
                     .shadow(undecorated_shadow_is_symmetric())
                     .title("AI Educational Book");
@@ -1064,15 +1368,40 @@ pub fn run() {
                 restore_main_window_state(&_main_window);
                 #[cfg(target_os = "linux")]
                 restore_main_window_maximized(&_main_window);
-                // The window is created hidden and the state-restore show is
-                // suppressed (see restore_main_window_state): the frontend
-                // signals once the theme is applied — WebView2 has painted
-                // the themed page — and only then is the window mapped, so
-                // the user never sees the pre-theme background. The timeout
-                // covers a wedged frontend by surfacing the window at its
-                // fallback background (the pre-fix behavior) instead of
-                // nothing. Non-Windows platforms keep their existing
-                // show-at-restore behavior.
+                #[cfg(desktop)]
+                {
+                    // Guard against off-screen or zero-sized restored window geometry
+                    if let (Ok(pos), Ok(size)) = (_main_window.outer_position(), _main_window.outer_size()) {
+                        let monitors = _main_window.available_monitors().unwrap_or_default();
+                        let on_any_monitor = monitors.iter().any(|m| {
+                            let mp = m.position();
+                            let ms = m.size();
+                            let mx2 = mp.x + ms.width as i32;
+                            let my2 = mp.y + ms.height as i32;
+                            pos.x + 80 >= mp.x && pos.x < mx2 - 80 && pos.y + 80 >= mp.y && pos.y < my2 - 80
+                        });
+                        if !on_any_monitor || size.width < 320 || size.height < 240 {
+                            log::warn!("Main window geometry ({:?}, {:?}) out of bounds; resetting to center", pos, size);
+                            let _ = _main_window.set_size(tauri::LogicalSize::new(1120.0, 820.0));
+                            let _ = _main_window.center();
+                        }
+                    }
+                    let _ = _main_window.unminimize();
+                    let _ = _main_window.show();
+                    let _ = _main_window.set_focus();
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = _main_window.hwnd() {
+                        use ::windows::Win32::Foundation::HWND;
+                        use ::windows::Win32::UI::WindowsAndMessaging::{
+                            BringWindowToTop, SetForegroundWindow, ShowWindow, SW_RESTORE,
+                        };
+                        unsafe {
+                            let _ = ShowWindow(HWND(hwnd.0), SW_RESTORE);
+                            let _ = BringWindowToTop(HWND(hwnd.0));
+                            let _ = SetForegroundWindow(HWND(hwnd.0));
+                        }
+                    }
+                }
                 #[cfg(windows)]
                 {
                     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1083,9 +1412,9 @@ pub fn run() {
                             let theme_shown = Arc::clone(&theme_shown);
                             let theme_window = theme_window.clone();
                             std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_secs(30));
+                                std::thread::sleep(std::time::Duration::from_secs(2));
                                 if !theme_shown.swap(true, Ordering::SeqCst) {
-                                    log::warn!("window-themed event timed out; showing the main window at its fallback background");
+                                    let _ = theme_window.unminimize();
                                     let _ = theme_window.show();
                                     let _ = theme_window.set_focus();
                                 }
@@ -1095,6 +1424,7 @@ pub fn run() {
                         let theme_window_for_listen = theme_window.clone();
                         app.listen("window-themed", move |_| {
                             if !theme_shown_for_listen.swap(true, Ordering::SeqCst) {
+                                let _ = theme_window_for_listen.unminimize();
                                 let _ = theme_window_for_listen.show();
                                 let _ = theme_window_for_listen.set_focus();
                             }
