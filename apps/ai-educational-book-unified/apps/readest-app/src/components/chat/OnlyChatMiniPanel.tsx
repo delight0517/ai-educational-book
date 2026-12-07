@@ -109,6 +109,7 @@ function OnlyChatMiniPanel({
   const [isImmersive, setIsImmersive] = useState(false);
   const [showZenTools, setShowZenTools] = useState(false);
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
   const [includePastContext, setIncludePastContext] = useState(true);
   const [lastReferencedPastCount, setLastReferencedPastCount] = useState(0);
 
@@ -174,6 +175,15 @@ function OnlyChatMiniPanel({
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         setIsImmersive((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        const fresh = createNewChatSession(manuscriptTitle);
+        setActiveSessionId(fresh.id);
+        setMessages([WELCOME_MESSAGE]);
+        setSessions((prev) => upsertChatSession(prev, fresh));
+        setShowHistoryDrawer(false);
+        setLastReferencedPastCount(0);
+        textareaRef.current?.focus();
       } else if (e.key === 'Escape' && isImmersive && !isRouterModalOpen) {
         e.preventDefault();
         setIsImmersive(false);
@@ -281,6 +291,7 @@ function OnlyChatMiniPanel({
       content: displayUserText,
       actionType: action,
       timestamp: Date.now(),
+      attachedDocNames: pdfNames.length > 0 ? pdfNames : undefined,
     };
 
     const nextWithUser = [...messages, userMessage];
@@ -385,6 +396,17 @@ function OnlyChatMiniPanel({
     s.messages.some((m) => m.id !== 'welcome'),
   ).length;
 
+  const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
+  const filteredSessions = normalizedHistoryQuery
+    ? sessions.filter(
+        (s) =>
+          s.title.toLowerCase().includes(normalizedHistoryQuery) ||
+          s.messages.some(
+            (m) => m.id !== 'welcome' && m.content.toLowerCase().includes(normalizedHistoryQuery),
+          ),
+      )
+    : sessions;
+
   return (
     <div
       data-testid='onlychat-panel'
@@ -447,37 +469,53 @@ function OnlyChatMiniPanel({
               </button>
             </div>
           </div>
+          <div className='border-b border-base-300/40 px-2.5 py-2'>
+            <input
+              type='search'
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+              placeholder='과거 대화 검색...'
+              aria-label='과거 대화 검색'
+              className='input input-xs input-bordered w-full bg-base-100/80 text-xs'
+            />
+          </div>
           <div className='flex-1 overflow-y-auto p-2 space-y-1'>
-            {sessions.map((session) => {
-              const isActive = session.id === activeSessionId;
-              const msgCount = session.messages.filter((m) => m.id !== 'welcome').length;
-              return (
-                <div
-                  key={session.id}
-                  onClick={() => handleSelectSession(session)}
-                  className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs cursor-pointer transition-colors ${
-                    isActive
-                      ? 'bg-primary/15 text-primary font-semibold border border-primary/30'
-                      : 'hover:bg-base-300/50'
-                  }`}
-                >
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate'>{session.title || '새 대화'}</div>
-                    <div className='text-[10px] opacity-60 mt-0.5'>
-                      메시지 {msgCount}개 · {new Date(session.updatedAt).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <button
-                    type='button'
-                    onClick={(e) => handleDeleteSession(session.id, e)}
-                    className='btn btn-ghost btn-xs opacity-0 group-hover:opacity-100 px-1 text-error'
-                    title='대화 삭제'
+            {filteredSessions.length === 0 ? (
+              <div className='px-2 py-4 text-center text-[11px] opacity-60'>
+                검색어와 일치하는 대화가 없습니다.
+              </div>
+            ) : (
+              filteredSessions.map((session) => {
+                const isActive = session.id === activeSessionId;
+                const msgCount = session.messages.filter((m) => m.id !== 'welcome').length;
+                return (
+                  <div
+                    key={session.id}
+                    onClick={() => handleSelectSession(session)}
+                    className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-primary/15 text-primary font-semibold border border-primary/30'
+                        : 'hover:bg-base-300/50'
+                    }`}
                   >
-                    🗑
-                  </button>
-                </div>
-              );
-            })}
+                    <div className='min-w-0 flex-1'>
+                      <div className='truncate'>{session.title || '새 대화'}</div>
+                      <div className='text-[10px] opacity-60 mt-0.5'>
+                        메시지 {msgCount}개 · {new Date(session.updatedAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <button
+                      type='button'
+                      onClick={(e) => handleDeleteSession(session.id, e)}
+                      className='btn btn-ghost btn-xs opacity-0 group-hover:opacity-100 px-1 text-error'
+                      title='대화 삭제'
+                    >
+                      🗑
+                    </button>
+                  </div>
+                );
+              })
+            )}
           </div>
         </aside>
       )}
@@ -652,7 +690,21 @@ function OnlyChatMiniPanel({
                   }`}
                 >
                   {msg.role === 'user' ? (
-                    <div className='whitespace-pre-wrap'>{msg.content}</div>
+                    <div className='space-y-1.5'>
+                      {msg.attachedDocNames && msg.attachedDocNames.length > 0 && (
+                        <div className='flex flex-wrap gap-1'>
+                          {msg.attachedDocNames.map((docName) => (
+                            <span
+                              key={docName}
+                              className='inline-flex items-center gap-1 rounded-full bg-primary-content/15 px-2 py-0.5 text-[10px] font-medium'
+                            >
+                              📄 {docName}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className='whitespace-pre-wrap'>{msg.content}</div>
+                    </div>
                   ) : (
                     <div
                       className={`prose prose-neutral dark:prose-invert max-w-none ${
@@ -799,7 +851,7 @@ function OnlyChatMiniPanel({
                 >
                   <span>📄 {doc.name}</span>
                   <span className='opacity-70'>
-                    ({doc.pageCount}p · {doc.charCount.toLocaleString()}자)
+                    ({doc.pageCount}p · {doc.charCount.toLocaleString()}자{doc.truncated ? ' · 일부 발췌' : ''})
                   </span>
                   <button
                     type='button'
@@ -872,7 +924,7 @@ function OnlyChatMiniPanel({
             </div>
 
             <div className='mt-1.5 flex items-center justify-between px-1 text-[10px] opacity-60'>
-              <span>Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+Shift+Z 몰입 모드</span>
+              <span>Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+Shift+Z 몰입 모드 · Ctrl+Shift+N 새 대화</span>
               <span className='text-primary font-medium'>PDF 드래그앤드롭 지원</span>
             </div>
           </div>

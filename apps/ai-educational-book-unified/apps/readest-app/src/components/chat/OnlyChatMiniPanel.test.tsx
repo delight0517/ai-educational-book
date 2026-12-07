@@ -136,4 +136,73 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
       },
     ]);
   });
+
+  it('filters past sessions in the history drawer, shows truncated PDF badge, and starts new chat on Ctrl+Shift+N', async () => {
+    upsertChatSession([], {
+      id: 'past-a',
+      title: '양자컴퓨터 메모',
+      updatedAt: Date.now() - 20000,
+      messages: [
+        { id: 'ua', role: 'user', content: '큐비트 원리 요약해줘', timestamp: Date.now() - 20000 },
+      ],
+    });
+    upsertChatSession(
+      [
+        {
+          id: 'past-a',
+          title: '양자컴퓨터 메모',
+          updatedAt: Date.now() - 20000,
+          messages: [
+            { id: 'ua', role: 'user', content: '큐비트 원리 요약해줘', timestamp: Date.now() - 20000 },
+          ],
+        },
+      ],
+      {
+        id: 'past-b',
+        title: '고전 문학 노트',
+        updatedAt: Date.now() - 10000,
+        messages: [
+          { id: 'ub', role: 'user', content: '햄릿 독백 분석', timestamp: Date.now() - 10000 },
+        ],
+      },
+    );
+
+    mockExtractPdf.mockResolvedValueOnce({
+      id: 'pdf-trunc',
+      name: 'long-paper.pdf',
+      pageCount: 40,
+      charCount: 12000,
+      content: '[p.1] 긴 논문 내용',
+      truncated: true,
+    });
+
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='테스트 원고'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    // Open history drawer and search
+    fireEvent.click(screen.getByTitle('과거 대화 목록 열기'));
+    const searchInput = screen.getByLabelText('과거 대화 검색');
+    fireEvent.change(searchInput, { target: { value: '큐비트' } });
+
+    expect(screen.getByText('양자컴퓨터 메모')).toBeTruthy();
+    expect(screen.queryByText('고전 문학 노트')).toBeNull();
+
+    // Attach truncated PDF and verify indicator
+    const fileInput = screen.getByTestId('pdf-file-input');
+    const pdfFile = new File(['%PDF'], 'long-paper.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/일부 발췌/)).toBeTruthy();
+    });
+
+    // Ctrl+Shift+N starts a new chat and closes history drawer
+    fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+    expect(screen.queryByTestId('chat-history-drawer')).toBeNull();
+  });
 });

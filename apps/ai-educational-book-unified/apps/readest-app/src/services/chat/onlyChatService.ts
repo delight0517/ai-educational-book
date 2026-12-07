@@ -44,6 +44,7 @@ export interface ChatMessage {
   actionType?: FeedbackActionType;
   suggestedText?: string | null;
   timestamp: number;
+  attachedDocNames?: string[];
 }
 
 const ACTION_PROMPTS: Record<FeedbackActionType, string> = {
