@@ -113,6 +113,13 @@ const recentlyAttempted = (version: string) => {
   }
 };
 
+function reportReleaseCheckFailure(code: string, httpStatus?: number) {
+  if (!isWindowsTauriApp()) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('aieb_report_update_check_failure', { code, httpStatus }))
+    .catch(() => undefined);
+}
+
 export default function UpdateFloatingBadge() {
   const [updateInfo, setUpdateInfo] = useState<ReleaseInfo | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -271,7 +278,10 @@ export default function UpdateFloatingBadge() {
         const response = await fetch(RELEASES_API, {
           headers: { Accept: 'application/vnd.github+json' },
         });
-        if (!response.ok) return undefined;
+        if (!response.ok) {
+          reportReleaseCheckFailure('http-error', response.status);
+          return undefined;
+        }
 
         const releases = (await response.json()) as GitHubRelease[];
         const currentVersion = semver.valid(getAppVersion());
@@ -348,6 +358,7 @@ export default function UpdateFloatingBadge() {
         }
         return nextInfo;
       } catch (error) {
+        reportReleaseCheckFailure(error instanceof SyntaxError ? 'invalid-manifest' : 'network-error');
         console.warn('[UpdateFloatingBadge] Check update failed:', error);
         return undefined;
       }

@@ -11,6 +11,9 @@
     "reader-*"
   ],
   "permissions": [
-    "allow-aieb-install-release-update"
+    "allow-aieb-install-release-update",
+    "allow-aieb-update-diagnostics-enabled",
+    "allow-aieb-set-update-diagnostics-enabled",
+    "allow-aieb-report-update-check-failure"
   ]
 }

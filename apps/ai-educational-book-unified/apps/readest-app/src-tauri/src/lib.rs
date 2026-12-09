@@ -10,6 +10,10 @@ extern crate objc;
 mod windows;
 #[cfg(target_os = "windows")]
 mod desktop_controls;
+#[cfg(target_os = "windows")]
+mod windows_update_diagnostics;
+#[cfg(target_os = "windows")]
+mod windows_update_stage;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -474,13 +478,12 @@ async fn aieb_install_release_update(
     version: String,
     tag_name: String,
 ) -> Result<String, String> {
-    use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
-    const MIN_INSTALLER_BYTES: usize = 80 * 1024 * 1024;
+    const MIN_INSTALLER_BYTES: u64 = 80 * 1024 * 1024;
 
     // The update controller can be mounted in more than one native window.
     // Hold the lease through a successful handoff until this process exits.
@@ -558,6 +561,10 @@ async fn aieb_install_release_update(
     std::fs::create_dir(&stage_root)
         .map_err(|e| format!("업데이트 임시 공간을 만들지 못했습니다: {e}"))?;
 
+    let mut stage = "download-manifest";
+    let mut code = "network-error";
+    let mut http_status = None;
+    let mut os_code = None;
     let result = async {
         let client = reqwest::Client::builder()
             .user_agent("AI-Educational-Book-Updater/1.0")
@@ -572,24 +579,30 @@ async fn aieb_install_release_update(
             .await
             .map_err(|e| format!("공식 체크섬을 가져오지 못했습니다: {e}"))?;
         if !checksum_response.status().is_success() {
+            code = "http-error";
+            http_status = Some(checksum_response.status().as_u16());
             return Err(format!(
                 "공식 체크섬 요청이 실패했습니다: HTTP {}",
                 checksum_response.status()
             ));
         }
+        code = "invalid-size";
         if checksum_response
             .content_length()
             .is_some_and(|size| size > 64 * 1024)
         {
             return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
         }
+        code = "network-error";
         let checksum_bytes = checksum_response
             .bytes()
             .await
             .map_err(|e| format!("공식 체크섬을 읽지 못했습니다: {e}"))?;
+        code = "invalid-size";
         if checksum_bytes.len() > 64 * 1024 {
             return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
         }
+        code = "invalid-manifest";
         let checksum_text = String::from_utf8_lossy(&checksum_bytes);
         let expected_hash = checksum_text
             .lines()
@@ -604,77 +617,90 @@ async fn aieb_install_release_update(
             })
             .ok_or_else(|| "공식 체크섬에 설치 파일 항목이 없습니다.".to_string())?;
 
-        let response = client
+        stage = "download-installer";
+        code = "network-error";
+        let mut response = client
             .get(&download_url)
             .send()
             .await
             .map_err(|e| format!("설치 파일 다운로드 실패: {e}"))?;
         if !response.status().is_success() {
-            return Err(format!(
-                "설치 파일 서버 응답 오류: HTTP {}",
-                response.status()
-            ));
+            code = "http-error";
+            http_status = Some(response.status().as_u16());
+            return Err(format!("설치 파일 서버 응답 오류: HTTP {}", response.status()));
         }
+        code = "invalid-size";
         if response
             .content_length()
             .is_some_and(|size| size > MAX_INSTALLER_BYTES)
         {
             return Err("설치 파일이 허용된 최대 크기를 초과했습니다.".to_string());
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| format!("설치 파일을 읽지 못했습니다: {e}"))?;
-        if bytes.len() < MIN_INSTALLER_BYTES || bytes.len() as u64 > MAX_INSTALLER_BYTES {
-            return Err("다운로드한 설치 파일의 크기가 올바르지 않습니다.".to_string());
-        }
 
         let installer_path = stage_root.join("AI-Educational-Book-Setup.exe");
-        let mut installer = std::fs::File::create(&installer_path)
-            .map_err(|e| format!("임시 설치 파일 생성 실패: {e}"))?;
-        installer
-            .write_all(&bytes)
-            .map_err(|e| format!("임시 설치 파일 저장 실패: {e}"))?;
-        installer
-            .sync_all()
-            .map_err(|e| format!("임시 설치 파일 기록 확인 실패: {e}"))?;
-
-        let verify_script = stage_root.join("verify-installer.ps1");
-        std::fs::write(
-            &verify_script,
-            "param([string]$Path)\n(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash\n",
-        )
-        .map_err(|e| format!("설치 파일 검증 스크립트 생성 실패: {e}"))?;
-        let hash_output = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-File"])
-            .arg(&verify_script)
-            .arg(&installer_path)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("설치 파일 검증기를 시작하지 못했습니다: {e}"))?;
-        if !hash_output.status.success() {
-            return Err("설치 파일 체크섬을 계산하지 못했습니다.".to_string());
+        stage = "stage-installer";
+        code = "storage-error";
+        let mut installer = windows_update_stage::WindowsUpdateStage::new(&installer_path)
+            .map_err(|e| {
+                os_code = e.raw_os_error();
+                format!("임시 설치 파일 생성 실패: {e}")
+            })?;
+        let mut downloaded = 0u64;
+        loop {
+            stage = "download-installer";
+            code = "network-error";
+            let Some(chunk) = response.chunk().await
+                .map_err(|e| format!("설치 파일 다운로드 실패: {e}"))? else { break; };
+            downloaded += chunk.len() as u64;
+            if downloaded > MAX_INSTALLER_BYTES {
+                code = "invalid-size";
+                return Err("설치 파일이 허용된 최대 크기를 초과했습니다.".to_string());
+            }
+            stage = "stage-installer";
+            code = "storage-error";
+            installer.write(&chunk).map_err(|e| {
+                os_code = e.raw_os_error();
+                format!("임시 설치 파일 저장 실패: {e}")
+            })?;
         }
-        let actual_hash = String::from_utf8_lossy(&hash_output.stdout)
-            .trim()
-            .to_ascii_lowercase();
+        if downloaded < MIN_INSTALLER_BYTES {
+            code = "invalid-size";
+            return Err("다운로드한 설치 파일의 크기가 올바르지 않습니다.".to_string());
+        }
+        stage = "stage-installer";
+        code = "storage-error";
+        let actual_hash = installer.finish().map_err(|e| {
+            os_code = e.raw_os_error();
+            format!("임시 설치 파일 기록 확인 실패: {e}")
+        })?;
+        stage = "verify-installer";
+        code = "checksum-mismatch";
         if actual_hash != expected_hash {
             return Err("설치 파일 체크섬이 공식 릴리스와 일치하지 않습니다.".to_string());
         }
 
+        stage = "launch-helper";
+        code = "process-start-failed";
         let parent_pid = std::process::id().to_string();
         let mut helper = std::process::Command::new(&installer_path);
         helper
             .args(["--app-update", "--parent-pid", &parent_pid, "--version", &version])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|e| format!("내부 설치 작업을 시작하지 못했습니다: {e}"))?;
+            .map_err(|e| {
+                os_code = e.raw_os_error();
+                format!("내부 설치 작업을 시작하지 못했습니다: {e}")
+            })?;
 
         Ok::<(), String>(())
     }
     .await;
 
     if let Err(error) = result {
+        windows_update_diagnostics::record(
+            stage, code, &installed.to_string(), &version, os_code, http_status,
+        );
+        windows_update_diagnostics::drain_in_background();
         let _ = std::fs::remove_dir_all(&stage_root);
         return Err(error);
     }
@@ -689,6 +715,38 @@ async fn aieb_install_release_update(
     Ok(format!(
         "공식 v{version} 설치 파일을 검증했습니다. AIEB가 안전하게 종료된 뒤 내부 업데이트를 적용하고 다시 엽니다."
     ))
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_update_diagnostics_enabled() -> bool {
+    windows_update_diagnostics::enabled()
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_set_update_diagnostics_enabled(enabled: bool) -> Result<(), String> {
+    windows_update_diagnostics::set_enabled(enabled)?;
+    if enabled {
+        windows_update_diagnostics::drain_in_background();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_report_update_check_failure(
+    app: tauri::AppHandle, code: String, http_status: Option<u16>,
+) {
+    let code = match code.as_str() {
+        "http-error" => "http-error",
+        "invalid-manifest" => "invalid-manifest",
+        _ => "network-error",
+    };
+    windows_update_diagnostics::record(
+        "release-check", code, &app.package_info().version.to_string(), "unknown", None, http_status,
+    );
+    windows_update_diagnostics::drain_in_background();
 }
 
 // Record the WebView engine/version so Sentry events can be correlated with
@@ -911,6 +969,12 @@ pub fn run() {
             is_updater_disabled,
             #[cfg(target_os = "windows")]
             aieb_install_release_update,
+            #[cfg(target_os = "windows")]
+            aieb_update_diagnostics_enabled,
+            #[cfg(target_os = "windows")]
+            aieb_set_update_diagnostics_enabled,
+            #[cfg(target_os = "windows")]
+            aieb_report_update_check_failure,
             #[cfg(target_os = "windows")]
             desktop_controls::get_windows_desktop_settings,
             #[cfg(target_os = "windows")]
@@ -1505,7 +1569,10 @@ pub fn run() {
             macos::menu::setup_macos_menu(app.handle())?;
 
             #[cfg(target_os = "windows")]
-            desktop_controls::start();
+            {
+                desktop_controls::start();
+                windows_update_diagnostics::drain_in_background();
+            }
 
             app.handle().emit("window-ready", ()).unwrap();
 

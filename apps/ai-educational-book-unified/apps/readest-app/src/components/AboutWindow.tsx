@@ -6,6 +6,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { getOSPlatform } from '@/utils/misc';
 import { AutoUpdatePreference } from '@/components/update/UpdateFloatingBadge';
+import UpdateDiagnosticsPreference from '@/components/update/UpdateDiagnosticsPreference';
 import { parseWebViewInfo } from '@/utils/ua';
 import { getAppVersion } from '@/utils/version';
 import { writeTextToClipboard } from '@/utils/clipboard';
@@ -215,6 +216,7 @@ export const AboutWindow = () => {
                   </button>
                 )}
                 {isWindowsTauri && <AutoUpdatePreference />}
+                {isWindowsTauri && <UpdateDiagnosticsPreference />}
                 {isWindowsTauri && <WindowsDesktopControls />}
                 {updateStatus && (
                   <p className='text-neutral-content max-w-72 text-xs' role='status'>
