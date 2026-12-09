@@ -1,16 +1,19 @@
 import { createClient } from '@supabase/supabase-js';
 import { getRuntimeConfig } from '@/services/runtimeConfig';
+import { decodePublicConfig } from '@/utils/decodePublicConfig';
 
 const supabaseUrl =
   getRuntimeConfig()?.supabaseUrl ||
   process.env['SUPABASE_URL'] ||
   process.env['NEXT_PUBLIC_SUPABASE_URL'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64']!);
+  decodePublicConfig(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64']);
 const supabaseAnonKey =
   getRuntimeConfig()?.supabaseAnonKey ||
   process.env['SUPABASE_ANON_KEY'] ||
   process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64']!);
+  decodePublicConfig(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64']);
+
+const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 // supabase-js persists the session under a key derived from the URL's first
 // host label. Readest Cloud keeps the key from its original host so moving the
@@ -39,7 +42,7 @@ const proxyAuthFetch: typeof fetch = (input, init) => {
     : fetch(input, init);
 };
 
-export const supabase = createClient(
+const makeConfiguredClient = () => createClient(
   supabaseUrl,
   supabaseAnonKey,
   READEST_CLOUD_HOSTS.includes(new URL(supabaseUrl).hostname)
@@ -47,7 +50,17 @@ export const supabase = createClient(
     : undefined,
 );
 
+const supabaseClient = isSupabaseConfigured
+  ? makeConfiguredClient()
+  : createClient('https://unconfigured.invalid', 'unconfigured', {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: async () => { throw new Error('Readest Cloud is not configured.'); } },
+    });
+
+export const supabase = Object.assign(supabaseClient, { configured: isSupabaseConfigured });
+
 export const createSupabaseClient = (accessToken?: string) => {
+  if (!isSupabaseConfigured) throw new Error('Readest Cloud is not configured.');
   return createClient(supabaseUrl, supabaseAnonKey, {
     global: {
       headers: accessToken
@@ -61,6 +74,7 @@ export const createSupabaseClient = (accessToken?: string) => {
 
 export const createSupabaseAdminClient = () => {
   const supabaseAdminKey = process.env['SUPABASE_ADMIN_KEY'] || '';
+  if (!supabaseUrl || !supabaseAdminKey) throw new Error('Readest Cloud admin is not configured.');
   return createClient(supabaseUrl, supabaseAdminKey, {
     auth: {
       persistSession: false,
