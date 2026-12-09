@@ -60,6 +60,11 @@ jobs:
             throw 'The tracked Tauri example must select the tauri platform.'
           }
           Copy-Item -LiteralPath $example -Destination $envFile
+      - name: Prepare shared reader assets
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        run: |
+          node scripts/setup-simplecc.mjs
+          pnpm setup-vendors
       - name: Build static frontend
         working-directory: apps/ai-educational-book-unified/apps/readest-app
         env:

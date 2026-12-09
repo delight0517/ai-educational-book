@@ -35,6 +35,11 @@ jobs:
       - name: Install shared workspace dependencies
         working-directory: apps/ai-educational-book-unified
         run: pnpm install --frozen-lockfile
+      - name: Prepare shared reader assets
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        run: |
+          node scripts/setup-simplecc.mjs
+          pnpm setup-vendors
       - name: Build shared frontend
         env:
           NODE_OPTIONS: --max-old-space-size=8192
