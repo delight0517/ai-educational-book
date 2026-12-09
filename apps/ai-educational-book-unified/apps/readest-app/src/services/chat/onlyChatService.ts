@@ -1060,3 +1060,74 @@ export const buildImmersiveArticleWithImages = (
   }
   return result.join('\n\n');
 };
+
+export interface AccountChainEntry {
+  id: string;
+  name?: string;
+  rank: number;
+  enabled: boolean;
+  provider: string;
+  model: string;
+  remainingPercent?: number | null;
+  usageState?: string | null;
+  quotaCheckedAt?: number | null;
+  quotaErrorCode?: string | null;
+  availability?: string | null;
+}
+
+export interface AccountChainResponse {
+  apiVersion?: number;
+  revision?: number;
+  enabled?: boolean;
+  thresholdPercent?: number;
+  activeAccountId?: string | null;
+  accounts: AccountChainEntry[];
+}
+
+const BLOCKED_AVAILABILITY_STATES = new Set([
+  'authentication_required',
+  'auth_required',
+  'unavailable',
+  'exhausted',
+  'error',
+  'disabled',
+]);
+
+const BLOCKED_USAGE_STATES = new Set([
+  'authentication_required',
+  'auth_required',
+  'unavailable',
+  'exhausted',
+]);
+
+const BLOCKED_QUOTA_ERROR_CODES = new Set([
+  'authentication_required',
+  'auth_required',
+  'refresh_failed',
+  'quota_exceeded',
+]);
+
+export const isAccountChainEntryUsable = (
+  entry: AccountChainEntry,
+  thresholdPercent = 10,
+): { usable: boolean; reason?: string } => {
+  if (!entry.enabled) {
+    return { usable: false, reason: 'disabled' };
+  }
+  const availability = (entry.availability || '').trim().toLowerCase();
+  if (BLOCKED_AVAILABILITY_STATES.has(availability)) {
+    return { usable: false, reason: availability };
+  }
+  const usageState = (entry.usageState || '').trim().toLowerCase();
+  if (BLOCKED_USAGE_STATES.has(usageState)) {
+    return { usable: false, reason: usageState };
+  }
+  const quotaErrorCode = (entry.quotaErrorCode || '').trim().toLowerCase();
+  if (BLOCKED_QUOTA_ERROR_CODES.has(quotaErrorCode)) {
+    return { usable: false, reason: quotaErrorCode };
+  }
+  if (typeof entry.remainingPercent === 'number' && entry.remainingPercent <= thresholdPercent) {
+    return { usable: false, reason: 'below_threshold' };
+  }
+  return { usable: true };
+};

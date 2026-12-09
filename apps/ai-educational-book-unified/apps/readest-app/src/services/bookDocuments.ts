@@ -247,3 +247,30 @@ export const updateBookDocument = (
     ),
   };
 };
+
+export const serializeBookDocument = (document: BookDocument) =>
+  `# ${document.title.trim() || '새 책'}\n\n${document.body}`;
+
+export const importBookMarkdownDocument = (
+  workspace: BookWorkspace,
+  filePath: string | null,
+  fileName: string,
+  markdown: string,
+): BookWorkspace => {
+  const leafName = fileName.replace(/\\/g, '/').split('/').pop() ?? '';
+  const fallbackTitle = leafName.replace(/\.(md|markdown|txt)$/i, '').trim() || '가져온 책';
+  const exportedHeader = markdown.match(/^# ([^\r\n]*)\r?\n\r?\n/);
+  const title = exportedHeader?.[1]?.trim() || fallbackTitle;
+  const body = exportedHeader ? markdown.slice(exportedHeader[0].length) : markdown;
+  const existing = filePath ? workspace.documents.find((document) => document.filePath === filePath) : undefined;
+
+  if (existing) {
+    return {
+      ...updateBookDocument(workspace, existing.id, { title, body, fileDirty: false }),
+      activeId: existing.id,
+    };
+  }
+
+  const created = createBookDocument(workspace, title);
+  return updateBookDocument(created, created.activeId, { body, filePath, fileDirty: false });
+};
