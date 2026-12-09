@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>AI-Educational-Book-Setup</AssemblyName>
+    <RootNamespace>AiebSetup</RootNamespace>
+    <Version>$(AiebSetupVersion)</Version>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PayloadZip)' != ''">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="AiebSetupPayload.zip" />
+    <AssemblyMetadata Include="PayloadSha256" Value="$(PayloadSha256)" />
+  </ItemGroup>
+
+  <Target Name="RequireAiebPayload" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(PayloadZip)' == ''" Text="PayloadZip is required." />
+    <Error Condition="'$(PayloadSha256)' == ''" Text="PayloadSha256 is required." />
+  </Target>
+</Project>

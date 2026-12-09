@@ -436,7 +436,8 @@ fn compute_updater_disabled(
 
 #[cfg(desktop)]
 fn updater_disabled() -> bool {
-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
+    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok()
+        || (cfg!(target_os = "macos") && option_env!("AIEB_MACOS_SIGNED_UPDATE") != Some("1"));
     #[cfg(target_os = "linux")]
     {
         let is_flatpak =
@@ -478,6 +479,28 @@ async fn aieb_install_release_update(
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
     const MIN_INSTALLER_BYTES: usize = 80 * 1024 * 1024;
+
+    // The update controller can be mounted in more than one native window.
+    // Hold the lease through a successful handoff until this process exits.
+    static UPDATE_IN_PROGRESS: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    struct UpdateLease;
+    impl Drop for UpdateLease {
+        fn drop(&mut self) {
+            UPDATE_IN_PROGRESS.store(false, Ordering::Release);
+        }
+    }
+    let target = semver::Version::parse(&version)
+        .map_err(|_| "업데이트 버전이 올바르지 않습니다.".to_string())?;
+    let installed = &app.package_info().version;
+    if !target.pre.is_empty() || &target <= installed {
+        return Err("현재 설치본보다 최신인 정식 릴리스만 적용할 수 있습니다.".to_string());
+    }
+    if UPDATE_IN_PROGRESS.swap(true, Ordering::AcqRel) {
+        return Err("이미 AIEB 업데이트가 진행 중입니다.".to_string());
+    }
+    let lease = UpdateLease;
 
     let tag_version = tag_name
         .strip_prefix("unified-")
@@ -654,6 +677,7 @@ async fn aieb_install_release_update(
         return Err(error);
     }
 
+    std::mem::forget(lease);
     let app_to_exit = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(350));
@@ -1082,6 +1106,13 @@ pub fn run() {
             .dbus_id(SINGLE_INSTANCE_DBUS_ID.to_owned())
             .build(),
     );
+
+    #[cfg(target_os = "macos")]
+    let builder = if option_env!("AIEB_MACOS_SIGNED_UPDATE") == Some("1") {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
 
     let builder = builder.plugin(tauri_plugin_deep_link::init());
 

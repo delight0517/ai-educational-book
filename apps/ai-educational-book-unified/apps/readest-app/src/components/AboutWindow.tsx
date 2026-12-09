@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { isTauriAppPlatform } from '@/services/environment';
+import { getOSPlatform } from '@/utils/misc';
+import { AutoUpdatePreference } from '@/components/update/UpdateFloatingBadge';
 import { parseWebViewInfo } from '@/utils/ua';
 import { getAppVersion } from '@/utils/version';
 import { writeTextToClipboard } from '@/utils/clipboard';
@@ -25,7 +27,8 @@ type ShareStatus = 'checking' | 'copied' | 'unavailable' | 'error';
 
 const UNIFIED_RELEASES_API =
   'https://api.github.com/repos/delight0517/ai-educational-book/releases?per_page=100';
-const WINDOWS_PACKAGE_NAME = 'AI-Educational-Book-Windows-x64.zip';
+const WINDOWS_PACKAGE_NAME = 'AI-Educational-Book-Setup.exe';
+const CHECK_FOR_UPDATES_EVENT = 'aieb-check-for-updates';
 
 export const AboutWindow = () => {
   const _ = useTranslation();
@@ -33,6 +36,9 @@ export const AboutWindow = () => {
   const [browserInfo, setBrowserInfo] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [isUpdateBusy, setIsUpdateBusy] = useState(false);
+  const isWindowsTauri = isTauriAppPlatform() && getOSPlatform() === 'windows';
 
   useEffect(() => {
     setBrowserInfo(parseWebViewInfo(appService));
@@ -95,6 +101,32 @@ export const AboutWindow = () => {
     });
   };
 
+  const handleCheckForUpdates = async () => {
+    setIsUpdateBusy(true);
+    setUpdateStatus('업데이트를 확인하고 있습니다…');
+    try {
+      await eventDispatcher.dispatch(CHECK_FOR_UPDATES_EVENT, {
+        onStatus: (status: string, version?: string) => {
+          if (status === 'checking') {
+            setIsUpdateBusy(true);
+            setUpdateStatus('업데이트를 확인하고 있습니다…');
+          } else if (status === 'installing') {
+            setUpdateStatus(`v${version ?? ''} 업데이트를 앱 안에서 설치하고 있습니다…`);
+          } else if (status === 'current') {
+            setIsUpdateBusy(false);
+            setUpdateStatus('현재 최신 버전입니다.');
+          } else {
+            setIsUpdateBusy(false);
+            setUpdateStatus('업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+          }
+        },
+      });
+    } catch {
+      setIsUpdateBusy(false);
+      setUpdateStatus('업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+    }
+  };
+
   const handleShareWindowsApp = async () => {
     setShareStatus('checking');
     try {
@@ -123,7 +155,7 @@ export const AboutWindow = () => {
       if (copied) {
         eventDispatcher.dispatch('toast', {
           type: 'info',
-          message: 'Windows 다운로드 링크를 복사했어요.',
+          message: 'Windows 설치 링크를 복사했어요.',
           className: 'whitespace-nowrap',
           timeout: 3000,
         });
@@ -135,103 +167,127 @@ export const AboutWindow = () => {
   };
 
   return (
-    <Dialog
-      id='about_window'
-      isOpen={isOpen}
-      title='AI Educational Book'
-      onClose={handleClose}
-      boxClassName='sm:w-[480px]! sm:max-w-(--breakpoint-sm)! sm:h-auto'
-    >
-      {isOpen && (
-        <div className='about-content flex flex-col items-center justify-center gap-4 pb-10 sm:pb-0'>
-          <div className='flex flex-1 flex-col items-center justify-end gap-2 px-8 py-2'>
-            <div className='mb-2 mt-6'>
-              <Image src='/icon.png' alt='App Logo' className='h-20 w-20' width={64} height={64} />
+    <>
+      <Dialog
+        id='about_window'
+        isOpen={isOpen}
+        title='AI Educational Book'
+        onClose={handleClose}
+        boxClassName='sm:w-[480px]! sm:max-w-(--breakpoint-sm)! sm:h-auto'
+      >
+        {isOpen && (
+          <div className='about-content flex flex-col items-center justify-center gap-4 pb-10 sm:pb-0'>
+            <div className='flex flex-1 flex-col items-center justify-end gap-2 px-8 py-2'>
+              <div className='mb-2 mt-6'>
+                <Image
+                  src='/icon.png'
+                  alt='App Logo'
+                  className='h-20 w-20'
+                  width={64}
+                  height={64}
+                />
+              </div>
+              <div className='flex select-text flex-col items-center'>
+                <h2 className='mb-2 text-2xl font-bold'>AI Educational Book</h2>
+                <button
+                  type='button'
+                  title={_('Copy')}
+                  className='text-neutral-content text-center text-sm'
+                  onClick={handleCopyVersion}
+                >
+                  {versionInfo}
+                </button>
+              </div>
+              <div className='my-1 flex min-h-5 flex-col items-center gap-2'>
+                <p className='text-neutral-content text-xs'>
+                  Windows 업데이트는 이 앱 안에서 확인하고 설치할 수 있습니다. 설치 링크는 다른
+                  기기에 공유할 때만 사용하세요.
+                </p>
+                {isWindowsTauri && (
+                  <button
+                    type='button'
+                    className='btn btn-sm btn-primary cursor-pointer p-1 text-xs'
+                    disabled={isUpdateBusy}
+                    onClick={() => void handleCheckForUpdates()}
+                  >
+                    앱 내부에서 업데이트 확인 및 설치
+                  </button>
+                )}
+                {isWindowsTauri && <AutoUpdatePreference />}
+                {updateStatus && (
+                  <p className='text-neutral-content max-w-72 text-xs' role='status'>
+                    {updateStatus}
+                  </p>
+                )}
+                <button
+                  type='button'
+                  className='btn btn-sm btn-secondary cursor-pointer p-1 text-xs'
+                  onClick={handleShareWindowsApp}
+                  disabled={shareStatus === 'checking'}
+                >
+                  {shareStatus === 'checking' ? '설치 링크 확인 중…' : 'Windows 설치 링크 복사'}
+                </button>
+                {shareStatus === 'unavailable' && (
+                  <p className='text-neutral-content max-w-72 text-xs' role='status'>
+                    새 통합 Windows 설치 파일이 공개되면 여기서 바로 다운로드 링크를 복사할 수
+                    있습니다.
+                  </p>
+                )}
+                {shareStatus === 'error' && (
+                  <p className='text-error max-w-72 text-xs' role='status'>
+                    링크를 확인하거나 복사하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.
+                  </p>
+                )}
+                {shareStatus === 'copied' && (
+                  <p className='text-neutral-content text-xs' role='status'>
+                    다운로드 링크를 복사했습니다. 메시지에 붙여 넣어 보내세요.
+                  </p>
+                )}
+              </div>
             </div>
-            <div className='flex select-text flex-col items-center'>
-              <h2 className='mb-2 text-2xl font-bold'>AI Educational Book</h2>
-              <button
-                type='button'
-                title={_('Copy')}
-                className='text-neutral-content text-center text-sm'
-                onClick={handleCopyVersion}
-              >
-                {versionInfo}
-              </button>
-            </div>
-            <div className='my-1 flex min-h-5 flex-col items-center gap-2'>
-              <p className='text-neutral-content text-xs'>
-                업데이트할 때는 공유 링크에서 최신 Windows 설치 파일을 내려받아 실행하세요.
+
+            <hr aria-hidden='true' className='border-base-300 my-12 w-full sm:my-4' />
+
+            <div
+              className='flex flex-1 flex-col items-center justify-start gap-2 px-4 text-center'
+              dir='ltr'
+            >
+              <p className='text-neutral-content text-sm'>
+                AI Educational Book is an independent writing and reading app built on the Readest
+                open-source project.
               </p>
-              <button
-                type='button'
-                className='btn btn-sm btn-secondary cursor-pointer p-1 text-xs'
-                onClick={handleShareWindowsApp}
-                disabled={shareStatus === 'checking'}
-              >
-                {shareStatus === 'checking' ? '다운로드 링크 확인 중…' : 'Windows 앱 공유하기'}
-              </button>
-              {shareStatus === 'unavailable' && (
-                <p className='text-neutral-content max-w-72 text-xs' role='status'>
-                  새 통합 Windows 설치 파일이 공개되면 여기서 바로 다운로드 링크를 복사할 수
-                  있습니다.
-                </p>
-              )}
-              {shareStatus === 'error' && (
-                <p className='text-error max-w-72 text-xs' role='status'>
-                  링크를 확인하거나 복사하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.
-                </p>
-              )}
-              {shareStatus === 'copied' && (
-                <p className='text-neutral-content text-xs' role='status'>
-                  다운로드 링크를 복사했습니다. 메시지에 붙여 넣어 보내세요.
-                </p>
-              )}
+
+              <p className='text-neutral-content text-xs'>
+                The Readest components are licensed under the{' '}
+                <Link
+                  href='https://www.gnu.org/licenses/agpl-3.0.html'
+                  className='text-blue-500 underline'
+                >
+                  GNU Affero General Public License v3.0
+                </Link>
+                . Please see the source repository for the applicable license and notices.
+              </p>
+              <p className='text-neutral-content text-xs'>
+                Readest open-source foundation and license:{' '}
+                <Link href='https://github.com/readest/readest' className='text-blue-500 underline'>
+                  Readest source
+                </Link>
+                .
+              </p>
+              <p className='text-neutral-content text-xs'>
+                AI Educational Book downloads and matching source:{' '}
+                <Link
+                  href='https://github.com/delight0517/ai-educational-book/releases'
+                  className='text-blue-500 underline'
+                >
+                  Releases
+                </Link>
+                .
+              </p>
             </div>
           </div>
-
-          <hr aria-hidden='true' className='border-base-300 my-12 w-full sm:my-4' />
-
-          <div
-            className='flex flex-1 flex-col items-center justify-start gap-2 px-4 text-center'
-            dir='ltr'
-          >
-            <p className='text-neutral-content text-sm'>
-              AI Educational Book is an independent writing and reading app built on the Readest
-              open-source project.
-            </p>
-
-            <p className='text-neutral-content text-xs'>
-              The Readest components are licensed under the{' '}
-              <Link
-                href='https://www.gnu.org/licenses/agpl-3.0.html'
-                className='text-blue-500 underline'
-              >
-                GNU Affero General Public License v3.0
-              </Link>
-              . Please see the source repository for the applicable license and notices.
-            </p>
-            <p className='text-neutral-content text-xs'>
-              Readest open-source foundation and license:{' '}
-              <Link href='https://github.com/readest/readest' className='text-blue-500 underline'>
-                Readest source
-              </Link>
-              .
-            </p>
-            <p className='text-neutral-content text-xs'>
-              AI Educational Book downloads and matching source:{' '}
-              <Link
-                href='https://github.com/delight0517/ai-educational-book/releases'
-                className='text-blue-500 underline'
-              >
-                Releases
-              </Link>
-              .
-            </p>
-
-          </div>
-        </div>
-      )}
-    </Dialog>
+        )}
+      </Dialog>
+    </>
   );
 };

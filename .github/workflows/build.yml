@@ -43,6 +43,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/ai-educational-book-unified/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
       - name: Install workspace dependencies
         working-directory: apps/ai-educational-book-unified
         run: pnpm install --frozen-lockfile
@@ -60,6 +63,14 @@ jobs:
             throw 'The tracked Tauri example must select the tauri platform.'
           }
           Copy-Item -LiteralPath $example -Destination $envFile
+      - name: Prepare shared reader assets
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        run: |
+          node scripts/setup-simplecc.mjs
+          pnpm setup-vendors
+      - name: Test opt-in updater and About controls
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        run: pnpm exec vitest run src/__tests__/components/update/UpdateFloatingBadge.test.tsx src/__tests__/components/AboutWindow.test.tsx
       - name: Build static frontend
         working-directory: apps/ai-educational-book-unified/apps/readest-app
         env:
@@ -115,8 +126,31 @@ jobs:
           if (Test-Path -LiteralPath $thumbnail -PathType Leaf) { $packageArgs.ThumbnailDllPath = $thumbnail }
           $package = New-AiebWindowsCandidatePackage @packageArgs
           Write-Host "Candidate ZIP SHA-256: $($package.PackageSha256)"
+      - name: Package verified Windows Setup
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'artifacts/tauri-windows-x64'
+          $package = Get-Content 'apps/ai-educational-book-unified/apps/readest-app/package.json' -Raw | ConvertFrom-Json
+          $payload = Join-Path $dir "AI-Educational-Book-unified-windows-x64-$($package.version).zip"
+          $setup = Join-Path $dir 'AI-Educational-Book-Setup.exe'
+          $receipt = & ./scripts/build-windows-installer.ps1 -PayloadZip $payload -OutputExe $setup -Version $package.version |
+            Where-Object { $_.InstallerSha256 } | Select-Object -Last 1
+          if (!$receipt) { throw 'Setup did not pass embedded package validation.' }
+          $exe = 'recovery/cargo-target/release/AiEducationalBook.exe'
+          $exeVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($exeVersion -ne $package.version) { throw "Embedded app version is $exeVersion; expected $($package.version)." }
+          $exeHash = (Get-FileHash $exe).Hash
+          "$($receipt.InstallerSha256)  AI-Educational-Book-Setup.exe`n$exeHash  AiEducationalBook.exe" |
+            Set-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.txt') -Encoding ascii
+          [ordered]@{ sourceRevision=$env:GITHUB_SHA; version=$package.version; installerSha256=$receipt.InstallerSha256
+            embeddedAppSha256=$exeHash; embeddedPackageVerified=$true; authenticodeStatus=$receipt.AuthenticodeStatus } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'release-provenance.json')
       - name: Upload packaged Tauri candidate only
         uses: actions/upload-artifact@v4
         with:
           name: AI-Educational-Book-tauri-windows-x64-candidate
-          path: artifacts/tauri-windows-x64/*.zip*
+          path: |
+            artifacts/tauri-windows-x64/AI-Educational-Book-Setup.exe
+            artifacts/tauri-windows-x64/SHA256SUMS.txt
+            artifacts/tauri-windows-x64/SBOM.spdx.json
+            artifacts/tauri-windows-x64/release-provenance.json

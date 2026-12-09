@@ -28,7 +28,6 @@ import NotionFloatingToolbar, {
 } from '@/components/writer/NotionFloatingToolbar';
 import NotionTopRibbon from '@/components/writer/NotionTopRibbon';
 import HighlightMarkdown from '@/components/writer/HighlightMarkdown';
-import UpdateFloatingBadge from '@/components/update/UpdateFloatingBadge';
 import MinimalWindowControls from '@/components/window/MinimalWindowControls';
 import AppShareModal from '@/components/share/AppShareModal';
 import {
@@ -2764,7 +2763,6 @@ export default function WriterPage() {
       {isSettingsDialogOpen && settings.globalViewSettings && <SettingsDialog bookKey='' />}
 
       {/* Floating Auto-Update Badge (Bottom-Right, only visible when update is available) */}
-      <UpdateFloatingBadge />
     </main>
   );
 }

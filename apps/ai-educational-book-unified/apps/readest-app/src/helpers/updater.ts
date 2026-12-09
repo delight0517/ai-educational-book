@@ -157,7 +157,8 @@ export const checkForAppUpdates = async (
   const OS_TYPE = osType();
 
   try {
-    if (updateChannel === 'nightly') {
+    // AIEB macOS releases use only the signed project feed configured in Tauri.
+    if (updateChannel === 'nightly' && OS_TYPE !== 'macos') {
       const platformKey = getNightlyPlatformKey(
         OS_TYPE,
         osArch(),

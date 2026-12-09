@@ -10,14 +10,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
-const { mockWriteTextToClipboard, mockDispatch, mockIsTauriAppPlatform, mockInvoke } = vi.hoisted(
-  () => ({
-    mockWriteTextToClipboard: vi.fn(async () => true),
-    mockDispatch: vi.fn(),
-    mockIsTauriAppPlatform: vi.fn(() => false),
-    mockInvoke: vi.fn(),
-  }),
-);
+const {
+  mockWriteTextToClipboard,
+  mockDispatch,
+  mockIsTauriAppPlatform,
+  mockGetOSPlatform,
+  mockInvoke,
+} = vi.hoisted(() => ({
+  mockWriteTextToClipboard: vi.fn(async () => true),
+  mockDispatch: vi.fn(),
+  mockIsTauriAppPlatform: vi.fn(() => false),
+  mockGetOSPlatform: vi.fn(() => 'windows'),
+  mockInvoke: vi.fn(),
+}));
 
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (s: string, params?: Record<string, unknown>) =>
@@ -44,6 +49,9 @@ vi.mock('@/utils/ua', () => ({
 vi.mock('@/services/environment', () => ({
   isTauriAppPlatform: () => mockIsTauriAppPlatform(),
 }));
+
+vi.mock('@/utils/misc', () => ({ getOSPlatform: () => mockGetOSPlatform() }));
+vi.mock('@/components/update/UpdateFloatingBadge', () => ({ AutoUpdatePreference: () => null }));
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -92,11 +100,67 @@ describe('AboutWindow version label', () => {
     mockWriteTextToClipboard.mockClear();
     mockDispatch.mockClear();
     mockIsTauriAppPlatform.mockReturnValue(false);
+    mockGetOSPlatform.mockReturnValue('windows');
     mockInvoke.mockReset();
+    mockInvoke.mockResolvedValue(null);
   });
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('starts the internal updater from the Windows About dialog', async () => {
+    mockIsTauriAppPlatform.mockReturnValue(true);
+    mockDispatch.mockImplementation(async (_name: string, detail: unknown) => {
+      const request = detail as { onStatus?: (status: string) => void };
+      request.onStatus?.('current');
+    });
+    await openDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: '앱 내부에서 업데이트 확인 및 설치' }));
+
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(
+        'aieb-check-for-updates',
+        expect.objectContaining({ onStatus: expect.any(Function) }),
+      );
+      expect(screen.getByRole('status').textContent).toContain('현재 최신 버전입니다.');
+    });
+  });
+
+  it('copies the Setup.exe installer link and ignores ZIP assets', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [
+          {
+            draft: false,
+            prerelease: false,
+            tag_name: 'unified-0.2.8',
+            assets: [
+              {
+                name: 'AI-Educational-Book-Windows-x64.zip',
+                browser_download_url: 'https://example.invalid/app.zip',
+              },
+              {
+                name: 'AI-Educational-Book-Setup.exe',
+                browser_download_url: 'https://example.invalid/setup.exe',
+              },
+            ],
+          },
+        ],
+      })),
+    );
+    await openDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Windows 설치 링크 복사' }));
+
+    await waitFor(() =>
+      expect(mockWriteTextToClipboard).toHaveBeenCalledWith('https://example.invalid/setup.exe'),
+    );
+    expect(mockWriteTextToClipboard).not.toHaveBeenCalledWith('https://example.invalid/app.zip');
   });
 
   it('copies the version and webview info when clicked', async () => {
@@ -105,7 +169,9 @@ describe('AboutWindow version label', () => {
     fireEvent.click(label);
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
-    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Readest 0.11.20 (Chrome 148)');
+    expect(mockWriteTextToClipboard).toHaveBeenCalledWith(
+      'AI Educational Book 0.11.20 (Chrome 148)',
+    );
   });
 
   it('upgrades the label with the native webview version when available', async () => {
@@ -118,7 +184,7 @@ describe('AboutWindow version label', () => {
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
     expect(mockWriteTextToClipboard).toHaveBeenCalledWith(
-      'Readest 0.11.20 (WebView2 152.0.4191.66)',
+      'AI Educational Book 0.11.20 (WebView2 152.0.4191.66)',
     );
   });
 
@@ -131,7 +197,9 @@ describe('AboutWindow version label', () => {
     fireEvent.click(label);
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
-    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Readest 0.11.20 (Chrome 148)');
+    expect(mockWriteTextToClipboard).toHaveBeenCalledWith(
+      'AI Educational Book 0.11.20 (Chrome 148)',
+    );
   });
 
   it('shows a toast confirming the copy', async () => {

@@ -6,13 +6,27 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+    function global:Get-FileHash {
+        param([Parameter(Mandatory)][string]$LiteralPath, [string]$Algorithm = 'SHA256')
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $stream = [System.IO.File]::OpenRead($LiteralPath)
+        try {
+            $hash = ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '')
+            [pscustomobject]@{ Algorithm = $Algorithm; Hash = $hash; Path = $LiteralPath }
+        } finally {
+            $stream.Dispose()
+            $sha.Dispose()
+        }
+    }
+}
 $modulePath = Join-Path $PSScriptRoot 'scripts/windows-release-lifecycle.psm1'
 if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) { throw "Release lifecycle module missing: $modulePath" }
 Import-Module -Name $modulePath -Force
 $appName = 'AI Educational Book'
 $processName = 'AiEducationalBook'
 $installRoot = Join-Path $env:LOCALAPPDATA $appName
-$rollbackRoot = Join-Path $PSScriptRoot 'recovery\install-rollback'
+$rollbackRoot = Join-Path $installRoot 'recovery\install-rollback'
 $minEmbeddedBytes = 78643200L # 75 MiB minimum for Tauri custom-protocol embedded static frontend
 
 if ([string]::IsNullOrWhiteSpace($CandidateExe)) {
