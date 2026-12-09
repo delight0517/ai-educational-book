@@ -8,6 +8,8 @@ extern crate objc;
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod desktop_controls;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -909,6 +911,10 @@ pub fn run() {
             is_updater_disabled,
             #[cfg(target_os = "windows")]
             aieb_install_release_update,
+            #[cfg(target_os = "windows")]
+            desktop_controls::get_windows_desktop_settings,
+            #[cfg(target_os = "windows")]
+            desktop_controls::set_windows_desktop_settings,
             allow_paths_in_scopes,
             cover_thumbnail::optimize_cover_thumbnails,
             #[cfg(target_os = "windows")]
@@ -1498,6 +1504,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos::menu::setup_macos_menu(app.handle())?;
 
+            #[cfg(target_os = "windows")]
+            desktop_controls::start();
+
             app.handle().emit("window-ready", ()).unwrap();
 
             Ok(())
@@ -1507,6 +1516,10 @@ pub fn run() {
         .run(
             #[allow(unused_variables)]
             |app_handle, event| {
+                #[cfg(target_os = "windows")]
+                if matches!(event, tauri::RunEvent::Exit) {
+                    desktop_controls::stop();
+                }
                 #[cfg(target_os = "macos")]
                 match event {
                     tauri::RunEvent::Opened { urls } => {

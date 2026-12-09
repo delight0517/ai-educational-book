@@ -11,6 +11,7 @@ import { getAppVersion } from '@/utils/version';
 import { writeTextToClipboard } from '@/utils/clipboard';
 import { eventDispatcher } from '@/utils/event';
 import Dialog from './Dialog';
+import WindowsDesktopControls from './WindowsDesktopControls';
 import Link from './Link';
 
 export const setAboutDialogVisible = (visible: boolean) => {
@@ -214,6 +215,7 @@ export const AboutWindow = () => {
                   </button>
                 )}
                 {isWindowsTauri && <AutoUpdatePreference />}
+                {isWindowsTauri && <WindowsDesktopControls />}
                 {updateStatus && (
                   <p className='text-neutral-content max-w-72 text-xs' role='status'>
                     {updateStatus}

@@ -43,6 +43,8 @@ fn main() {
             "get_webview_version",
             "is_updater_disabled",
             "aieb_install_release_update",
+            "get_windows_desktop_settings",
+            "set_windows_desktop_settings",
             "allow_paths_in_scopes",
             "optimize_cover_thumbnails",
             "get_explorer_thumbnails_enabled",
