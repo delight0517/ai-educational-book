@@ -1,0 +1,150 @@
+name: macOS distribution
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Build notarized installer and signed updater for the official release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/ai-educational-book-unified/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Install shared workspace dependencies
+        working-directory: apps/ai-educational-book-unified
+        run: pnpm install --frozen-lockfile
+      - name: Prepare shared reader assets
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        run: |
+          node scripts/setup-simplecc.mjs
+          pnpm setup-vendors
+      - name: Build shared frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          cp .env.tauri.example .env.tauri
+          node node_modules/dotenv-cli/cli.js -e .env.tauri -- node node_modules/next/dist/bin/next build --webpack
+      - name: Build unsigned review candidate
+        if: ${{ !inputs.signed }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+          APPLE_SIGNING_IDENTITY: '-'
+        run: node scripts/tauri.mjs build --target universal-apple-darwin --bundles app --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Build notarized app and signed updater
+        if: ${{ inputs.signed }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+          AIEB_MACOS_SIGNED_UPDATE: '1'
+          AIEB_UPDATER_PUBLIC_KEY: ${{ vars.AIEB_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Official signing is available on main only.' >&2
+            exit 1
+          fi
+          for key in AIEB_UPDATER_PUBLIC_KEY TAURI_SIGNING_PRIVATE_KEY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then
+              echo "Missing release configuration: $key" >&2
+              exit 1
+            fi
+          done
+          config=$(node --input-type=module <<'JS'
+          console.log(JSON.stringify({
+            build: { beforeBuildCommand: '' },
+            bundle: { createUpdaterArtifacts: true },
+            plugins: {
+              updater: {
+                pubkey: process.env.AIEB_UPDATER_PUBLIC_KEY,
+                endpoints: ['https://github.com/delight0517/ai-educational-book/releases/latest/download/aieb-macos-update.json'],
+              },
+            },
+          }));
+          JS
+          )
+          node scripts/tauri.mjs build --target universal-apple-darwin --bundles app --config "$config"
+      - name: Verify and package installer
+        env:
+          SIGNED: ${{ inputs.signed || false }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+        run: |
+          set -euo pipefail
+          bundle="$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle/macos"
+          app="$bundle/AI Educational Book.app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/AiEducationalBook"
+          codesign --verify --deep --strict "$app"
+          version=$(node -p 'require("./package.json").version')
+          actual=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          [[ "$actual" == "$version" ]]
+          stage="$RUNNER_TEMP/aieb-dmg"
+          artifacts="$RUNNER_TEMP/aieb-macos"
+          mkdir -p "$stage" "$artifacts"
+          ditto "$app" "$stage/AI Educational Book.app"
+          ln -s /Applications "$stage/Applications"
+          install -m 755 "$GITHUB_WORKSPACE/scripts/Uninstall-macOS.command" "$stage/Uninstall-macOS.command"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$stage/LICENSE-MIT.txt"
+          cp "$GITHUB_WORKSPACE/apps/ai-educational-book-unified/LICENSE" "$stage/LICENSE-AGPL.txt"
+          cp "$GITHUB_WORKSPACE/THIRD-PARTY-NOTICES.md" "$stage/"
+          suffix=review
+          if [[ "$SIGNED" == true ]]; then
+            xcrun stapler validate "$app"
+            suffix=release
+          fi
+          dmg="$artifacts/AIEB-$version-macos-universal-$suffix.dmg"
+          hdiutil create -quiet -volname 'AI Educational Book' -srcfolder "$stage" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          printf 'source=%s\nversion=%s\nsigned=%s\n' "$GITHUB_SHA" "$version" "$SIGNED" > "$artifacts/BUILD.txt"
+          if [[ "$SIGNED" == true ]]; then
+            archive="$app.tar.gz"
+            asset="AIEB-$version-macos-universal.app.tar.gz"
+            test -s "$archive"
+            test -s "$archive.sig"
+            cp "$archive" "$artifacts/$asset"
+            cp "$archive.sig" "$artifacts/$asset.sig"
+            node --input-type=module - "$artifacts" "$version" "$asset" <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const [dir, version, asset] = process.argv.slice(2);
+          const signature = fs.readFileSync(path.join(dir, asset + '.sig'), 'utf8').trim();
+          const url = 'https://github.com/delight0517/ai-educational-book/releases/download/unified-' + version + '/' + asset;
+          const entry = { url, signature };
+          const manifest = { version, platforms: { 'darwin-aarch64': entry, 'darwin-x86_64': entry } };
+          fs.writeFileSync(path.join(dir, 'aieb-macos-update.json'), JSON.stringify(manifest, null, 2) + '\n');
+          JS
+          fi
+          cd "$artifacts"
+          shasum -a 256 ./* > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aieb-macos-universal
+          path: ${{ runner.temp }}/aieb-macos/
+          if-no-files-found: error

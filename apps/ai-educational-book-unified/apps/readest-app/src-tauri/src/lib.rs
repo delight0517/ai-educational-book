@@ -436,7 +436,8 @@ fn compute_updater_disabled(
 
 #[cfg(desktop)]
 fn updater_disabled() -> bool {
-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
+    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok()
+        || (cfg!(target_os = "macos") && option_env!("AIEB_MACOS_SIGNED_UPDATE") != Some("1"));
     #[cfg(target_os = "linux")]
     {
         let is_flatpak =
@@ -1082,6 +1083,13 @@ pub fn run() {
             .dbus_id(SINGLE_INSTANCE_DBUS_ID.to_owned())
             .build(),
     );
+
+    #[cfg(target_os = "macos")]
+    let builder = if option_env!("AIEB_MACOS_SIGNED_UPDATE") == Some("1") {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
 
     let builder = builder.plugin(tauri_plugin_deep_link::init());
 
