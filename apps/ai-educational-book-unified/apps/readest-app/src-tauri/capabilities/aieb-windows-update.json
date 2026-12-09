@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "aieb-windows-update",
+  "description": "Allow the local Windows AIEB windows to request an official release update.",
+  "platforms": [
+    "windows"
+  ],
+  "windows": [
+    "main",
+    "updater",
+    "reader-*"
+  ],
+  "permissions": [
+    "allow-aieb-install-release-update"
+  ]
+}

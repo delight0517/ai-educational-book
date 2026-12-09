@@ -59,7 +59,7 @@ jobs:
             throw 'Tracked .env.tauri.example is required for a reproducible public Tauri build.'
           }
           $configuration = Get-Content -LiteralPath $example -Raw
-          if ($configuration -notmatch '(?m)^NEXT_PUBLIC_APP_PLATFORM=tauri[ ]*$') {
+          if ($configuration -notmatch '(?m)^NEXT_PUBLIC_APP_PLATFORM=tauri[ ]*\r?$') {
             throw 'The tracked Tauri example must select the tauri platform.'
           }
           Copy-Item -LiteralPath $example -Destination $envFile
