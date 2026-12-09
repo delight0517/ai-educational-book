@@ -53,6 +53,7 @@ import { impactFeedback } from '@tauri-apps/plugin-haptics';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 import { useEnv } from '@/context/EnvContext';
+import { checkForAppUpdates } from '@/helpers/updater';
 import { useAuth } from '@/context/AuthContext';
 import { useThemeStore } from '@/store/themeStore';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -562,6 +563,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     tauriHandleSetAlwaysOnTop(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appService?.hasUpdater]);
+
+  useEffect(() => {
+    if (appService?.isMacOSApp && appService.hasUpdater && settings.autoCheckUpdates) {
+      void checkForAppUpdates(_);
+    }
+  }, [_, appService?.isMacOSApp, appService?.hasUpdater, settings.autoCheckUpdates]);
 
   useEffect(() => {
     if (appService?.isMobileApp) {
