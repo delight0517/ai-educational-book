@@ -1,0 +1,45 @@
+{
+  "module": "plover_steno",
+  "platform": "win32",
+  "branch": "main",
+  "head": "22b0f8b",
+  "generatedAt": "2026-12-13T16:34:29.669Z",
+  "files": {
+    "apps/ai-educational-book-unified/apps/readest-app/src-tauri/src/plover_steno.rs": {
+      "exists": true,
+      "sha256": "6f8e29db9767727e05edc5511d1b528128c5eecddf0c1267986838b90d866f53"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/components/steno/StenoPanel.tsx": {
+      "exists": true,
+      "sha256": "afb8d2083eaf3cd5218db104d5e1514812cc5370c69d34acddaabb664380f4b2"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/components/steno/ViaPresetManager.tsx": {
+      "exists": true,
+      "sha256": "ac9d65d64c83bf9cda125313a8eab979cb6d4ec6ff9a3a7bc49914f2888d124b"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/services/steno/ploverService.ts": {
+      "exists": true,
+      "sha256": "b8dd2c2e22c6b36c779e167813d99f45e7ed4225d3f74e5885ee2fe975a83f83"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/services/steno/stenoCourse.ts": {
+      "exists": true,
+      "sha256": "ddc0675ead69c27256a0c5c42486d6fa4e4935dae343e382facd1b185a05bd07"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/services/steno/stenoCourse.test.ts": {
+      "exists": true,
+      "sha256": "654f02861f4c7c88b4831a9f43b9e3cb594e301e78dc2e4ae8eeef434032361d"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/services/steno/stenoTutorService.ts": {
+      "exists": true,
+      "sha256": "a3f68d15949bb09fb5871f1e7adf4d3d9689704385d5e9b51fbaff93df4e5286"
+    },
+    "apps/ai-educational-book-unified/apps/readest-app/src/services/steno/stenoTutorService.test.ts": {
+      "exists": true,
+      "sha256": "98b9ceec358fdacf1cd93807beba3daf61d54d3f2cc12299c58d4cea54bd9fea"
+    },
+    "scripts/sync-plover-steno.mjs": {
+      "exists": true,
+      "sha256": "c9f8d301d35473e26c8e443a11912f3847faca867c32531a74ad0d32ec7b15a4"
+    }
+  }
+}
