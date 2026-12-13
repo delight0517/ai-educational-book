@@ -3618,6 +3618,8 @@ export default function WriterPage() {
         documentId={activeDocument?.id}
         documentTitle={titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument?.title || '새 책')}
         documentBody={bodyTextareaRef.current?.value ?? liveBodyRef.current}
+        workspace={workspace}
+        onWorkspaceUpdated={installWorkspace}
         onSharedNoteJoined={({ shareCode, permission, title, markdown, owner }) => {
           if (!workspace) return;
           const existingActive = activeDocument && activeDocument.title === title && activeDocument.body === markdown;
