@@ -59,6 +59,10 @@ mod pdf_parser;
 #[cfg(desktop)]
 mod plover_steno;
 #[cfg(desktop)]
+mod via_presets;
+#[cfg(target_os = "windows")]
+mod aieb_sky_desktop;
+#[cfg(desktop)]
 mod publish_bridge;
 mod range_file;
 mod sentry_config;
@@ -927,9 +931,14 @@ pub fn run() {
             #[cfg(desktop)]
             publish_bridge::get_3f_browser_status,
             #[cfg(desktop)]
+            publish_bridge::probe_3f_browser_connection,
+            #[cfg(desktop)]
+            publish_bridge::probe_secom_publish_contract,
+            #[cfg(desktop)]
             publish_bridge::search_google_images,
             #[cfg(desktop)]
             publish_bridge::ai_router_proxy,
+            publish_bridge::ai_cli_fallback_chat,
             #[cfg(desktop)]
             publish_bridge::get_ai_setup_status,
             #[cfg(desktop)]
@@ -968,6 +977,7 @@ pub fn run() {
             collab_book::collab_paginate_book,
             collab_book::collab_export_markdown,
             collab_book::collab_sync_bluecloud,
+            collab_book::aieb_append_developer_todo,
             collab_book::collab_create_shared_note_invite,
             collab_book::collab_join_shared_note,
             collab_book::collab_sync_shared_note,
@@ -1026,6 +1036,16 @@ pub fn run() {
             plover_steno::get_plover_config_info,
             #[cfg(desktop)]
             plover_steno::lookup_steno_chords,
+            #[cfg(desktop)]
+            via_presets::get_via_preset_folder,
+            #[cfg(desktop)]
+            via_presets::choose_via_preset_folder,
+            #[cfg(desktop)]
+            via_presets::list_via_presets,
+            #[cfg(desktop)]
+            via_presets::import_via_preset,
+            #[cfg(target_os = "windows")]
+            aieb_sky_desktop::aieb_sky_set_wallpaper,
             nightly_update::verify_update_signature,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             nightly_update::install_nightly_update,
@@ -1589,3 +1609,4 @@ mod tests {
         assert!(!compute_updater_disabled(false, false, false, false));
     }
 }
+

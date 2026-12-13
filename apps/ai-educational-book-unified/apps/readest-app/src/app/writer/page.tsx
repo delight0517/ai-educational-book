@@ -16,6 +16,7 @@ import {
   type BookWorkspace,
 } from '@/services/bookDocuments';
 import { toggleFullScreen } from '@/utils/window';
+import { navigateToReader } from '@/utils/nav';
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
 import SettingsDialog from '@/components/settings/SettingsDialog';
@@ -29,8 +30,26 @@ import NotionFloatingToolbar, {
 import NotionTopRibbon from '@/components/writer/NotionTopRibbon';
 import HighlightMarkdown from '@/components/writer/HighlightMarkdown';
 import UpdateFloatingBadge from '@/components/update/UpdateFloatingBadge';
+import AppOnboardingModal, { ONBOARDING_STORAGE_KEY } from '@/components/onboarding/AppOnboardingModal';
 import MinimalWindowControls from '@/components/window/MinimalWindowControls';
 import AppShareModal from '@/components/share/AppShareModal';
+import CollabBookMode from '@/components/writer/CollabBookMode';
+import RecallStudioMode from '@/components/writer/RecallStudioMode';
+import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
+import BlueCloudLoginModal, {
+  isDeveloperBlueCloudSession,
+  type BlueCloudSession,
+} from '@/components/writer/BlueCloudLoginModal';
+import NightStarEditor from '@/components/writer/NightStarEditor';
+import HandDrawingModal from '@/components/writer/HandDrawingModal';
+import AiTutorDrawer from '@/components/writer/AiTutorDrawer';
+import PublishStudioModal from '@/components/writer/PublishStudioModal';
+import WriterReaderBooksList from '@/components/writer/WriterReaderBooksList';
+import GrowthSkillTreeDrawer, { type SkillNode } from '@/components/writer/GrowthSkillTreeDrawer';
+import ForestVillage3DModal, { type VillageSkillTreeItem } from '@/components/writer/ForestVillage3DModal';
+import WriterImageStrip from '@/components/writer/WriterImageStrip';
+import { compactImageTokens, expandImageTokens } from '@/lib/writerImageTokens';
+import { invoke } from '@tauri-apps/api/core';
 import {
   AiSparkleIcon,
   MoonIcon,
@@ -50,7 +69,6 @@ import {
 } from '@/services/sync/googleDriveBookSync';
 import {
   checkPloverRunning,
-  CORE_STENO_DICTIONARY,
 } from '@/services/steno/ploverService';
 import {
   writeEmergencyMirror,
@@ -58,7 +76,24 @@ import {
   detectUnsavedContentLoss,
   pushSnapshotBackup,
 } from '@/services/DocumentRecoveryStore';
-import { publishManuscriptTo3F } from '@/services/chat/onlyChatService';
+import {
+  publishCurrentNoteTo3F,
+  loadBrunchPublishRecords,
+  saveBrunchPublishRecord,
+  findPublishRecordForDoc,
+  openUrlIn3F,
+  get3FBrowserStatus,
+  hashNoteContent,
+  analyzeRecentNotesAndProposeCandidates,
+  searchGoogleImages,
+  buildImmersiveArticleWithImages,
+  PUBLISH_PLATFORM_LABELS,
+  type BrunchPublishRecord,
+  type PublishPlatform,
+  type PublishCandidate,
+  type GoogleImageCandidate,
+  type SmartPublishPlan,
+} from '@/services/chat/onlyChatService';
 
 type SaveState = 'loading' | 'saved' | 'saving' | 'savingFile' | 'error';
 type BackdropTheme = 'dune' | 'slate' | 'paper' | 'white' | 'dark';
@@ -186,10 +221,27 @@ export default function WriterPage() {
     }
   }, [ensureWriterSettings, setSettingsDialogOpen]);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isBlueCloudModalOpen, setIsBlueCloudModalOpen] = useState(false);
+  const [blueCloudSession, setBlueCloudSession] = useState<BlueCloudSession | null>(null);
+
+  useEffect(() => {
+    if (!isTauriAppPlatform()) return;
+    void (async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const session = await invoke<BlueCloudSession | null>('bluecloud_get_session');
+        setBlueCloudSession(session);
+      } catch {
+        // ignore
+      }
+    })();
+  }, []);
 
   const [workspace, setWorkspace] = useState<BookWorkspace | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('loading');
-  const [viewMode, setViewMode] = useState<'edit' | 'read'>('edit');
+  const [viewMode, setViewMode] = useState<'edit' | 'read' | 'book' | 'recall' | 'all-auto'>('read');
+  const [headerActionGroup, setHeaderActionGroup] = useState<'publish' | 'view' | null>(null);
+  const [publishStudioOpen, setPublishStudioOpen] = useState(false);
   const [fileSaveFailed, setFileSaveFailed] = useState(false);
 
   // Sliding side and top extension panel states (우측 분할 화면 강제 방지: 기본 단일 페이지 집필)
@@ -203,10 +255,135 @@ export default function WriterPage() {
   const [documentSearch, setDocumentSearch] = useState('');
   const [scratchpad, setScratchpad] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [brunchBatchState, setBrunchBatchState] = useState<{
+    status: 'idle' | 'running' | 'needs_login' | 'completed' | 'error';
+    current: number;
+    total: number;
+    currentTitle: string;
+    message: string;
+  }>({ status: 'idle', current: 0, total: 0, currentTitle: '', message: '' });
+  const [brunchRecords, setBrunchRecords] = useState<Record<string, BrunchPublishRecord>>({});
+  const [brunchHistoryOpen, setBrunchHistoryOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'true') {
+        setIsOnboardingOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+  const [lastPublishPlatform, setLastPublishPlatform] = useState<PublishPlatform>('brunch');
+  const [customPublishOpen, setCustomPublishOpen] = useState(false);
+  const [customPublishUrlInput, setCustomPublishUrlInput] = useState('');
+  const [smartPublishOpen, setSmartPublishOpen] = useState(false);
+  const [smartPublishLoading, setSmartPublishLoading] = useState(false);
+  const [smartPublishPlan, setSmartPublishPlan] = useState<SmartPublishPlan | null>(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<'brunch' | 'naver'>('brunch');
+  const [imageResults, setImageResults] = useState<GoogleImageCandidate[]>([]);
+  const [selectedImageUrls, setSelectedImageUrls] = useState<string[]>([]);
+  const [imageQueryInput, setImageQueryInput] = useState('');
+  const [imageSearching, setImageSearching] = useState(false);
+
+  useEffect(() => {
+    setBrunchRecords(loadBrunchPublishRecords());
+  }, []);
 
   // Notion-style floating toolbar selection state
   const [floatingToolbarPos, setFloatingToolbarPos] = useState<FloatingToolbarPosition | null>(null);
   const [selectedSnippet, setSelectedSnippet] = useState<string>('');
+
+  // AIEB Studio Rust-backed modes: Night Star, Hand Drawing, AI Tutor, In-App Library, Ctrl +/- Zoom
+  const [isNightStarOpen, setIsNightStarOpen] = useState(false);
+  const [isHandDrawingOpen, setIsHandDrawingOpen] = useState(false);
+  const [isAiTutorOpen, setIsAiTutorOpen] = useState(false);
+  const [isInAppLibraryOpen, setIsInAppLibraryOpen] = useState(false);
+  const [isGrowthTreeOpen, setIsGrowthTreeOpen] = useState(false);
+  const [is3DForestOpen, setIs3DForestOpen] = useState(false);
+  const [sharedNoteSession, setSharedNoteSession] = useState<{
+    shareCode: string;
+    permission: 'read' | 'write';
+    owner: string;
+    docId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!sharedNoteSession || !workspace || workspace.activeId !== sharedNoteSession.docId) return;
+    const timer = window.setInterval(() => {
+      const localTitle = titleInputRef.current?.value ?? (liveTitleRef.current || '');
+      const localMarkdown = bodyTextareaRef.current?.value ?? liveBodyRef.current;
+      void invoke<{
+        permission: 'read' | 'write';
+        title: string;
+        markdown: string;
+      }>('collab_sync_shared_note', {
+        shareCode: sharedNoteSession.shareCode,
+        localTitle,
+        localMarkdown,
+        displayName: '참여자',
+        pushEdits: sharedNoteSession.permission === 'write',
+      })
+        .then((remote) => {
+          if (remote.permission !== sharedNoteSession.permission) {
+            setSharedNoteSession((prev) => (prev ? { ...prev, permission: remote.permission } : null));
+          }
+          const cur = bodyTextareaRef.current?.value ?? liveBodyRef.current;
+          if (remote.markdown && remote.markdown !== cur) {
+            liveBodyRef.current = remote.markdown;
+            setLiveBody(remote.markdown);
+            if (bodyTextareaRef.current) {
+              bodyTextareaRef.current.value = remote.markdown;
+            }
+            commitBodyChange(remote.markdown);
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [sharedNoteSession, workspace?.activeId]);
+  const [villageSkills, setVillageSkills] = useState<VillageSkillTreeItem[]>([
+    { id: 'skill_relationship_speech', name: '관계와 말의 온도', logged_hours: 1.5, target_hours: 10000, tree_stage: 2 },
+    { id: 'skill_selah_sermon', name: 'Selah 설교 묵상', logged_hours: 0.5, target_hours: 10000, tree_stage: 1 },
+  ]);
+  const [editorZoomPercent, setEditorZoomPercent] = useState<number>(() => {
+    if (typeof window === 'undefined') return 100;
+    const saved = Number(window.localStorage.getItem('aieb_editor_zoom_percent') || '100');
+    return Number.isFinite(saved) && saved >= 70 && saved <= 200 ? saved : 100;
+  });
+
+  const handleChangeZoom = useCallback((delta: number) => {
+    setEditorZoomPercent((prev) => {
+      const next = Math.min(200, Math.max(70, prev + delta));
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('aieb_editor_zoom_percent', String(next));
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onZoomKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        handleChangeZoom(10);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        handleChangeZoom(-10);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setEditorZoomPercent(100);
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('aieb_editor_zoom_percent', '100');
+        }
+      }
+    };
+    window.addEventListener('keydown', onZoomKeyDown);
+    return () => window.removeEventListener('keydown', onZoomKeyDown);
+  }, [handleChangeZoom]);
 
   // Crash recovery notification banner state
   const [recoveryPrompt, setRecoveryPrompt] = useState<{
@@ -222,7 +399,7 @@ export default function WriterPage() {
   const historyRef = useRef<Array<{ title: string; body: string; timestamp: number; label: string }>>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   const historyIndexRef = useRef<number>(-1);
-  const [historyFeedback, setHistoryFeedback] = useState<string | null>(null);
+  const [, setHistoryFeedback] = useState<string | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const isHistoryApplyingRef = useRef(false);
 
@@ -285,6 +462,7 @@ export default function WriterPage() {
   const titleInputRef = useRef<HTMLInputElement>(null);
   const focusNewBookTitle = useRef(false);
   const pendingNewBook = useRef(false);
+  const creatingBookRef = useRef(false);
 
   // Restore layout preferences from localStorage
   useEffect(() => {
@@ -470,7 +648,7 @@ export default function WriterPage() {
         pendingNewBook.current = false;
         if (initialWorkspace !== selectedWorkspace) {
           focusNewBookTitle.current = true;
-          setViewMode('edit');
+          setViewMode('read');
         }
         workspaceRef.current = initialWorkspace;
         setWorkspace(initialWorkspace);
@@ -639,8 +817,11 @@ export default function WriterPage() {
       liveTitleRef.current = nextTitle;
       setLiveBody(nextBody);
       setLiveTitle(nextTitle);
-      if (bodyTextareaRef.current && bodyTextareaRef.current.value !== nextBody) {
-        bodyTextareaRef.current.value = nextBody;
+      if (bodyTextareaRef.current) {
+        const compacted = compactImageTokens(nextBody);
+        if (bodyTextareaRef.current.value !== compacted) {
+          bodyTextareaRef.current.value = compacted;
+        }
       }
       if (titleInputRef.current && titleInputRef.current.value !== nextTitle) {
         titleInputRef.current.value = nextTitle;
@@ -755,7 +936,7 @@ export default function WriterPage() {
     setLiveBody(target.body);
     setLiveTitle(target.title);
     if (bodyTextareaRef.current) {
-      bodyTextareaRef.current.value = target.body;
+      bodyTextareaRef.current.value = compactImageTokens(target.body);
       bodyTextareaRef.current.focus();
     }
     if (titleInputRef.current) {
@@ -791,7 +972,7 @@ export default function WriterPage() {
     setLiveBody(target.body);
     setLiveTitle(target.title);
     if (bodyTextareaRef.current) {
-      bodyTextareaRef.current.value = target.body;
+      bodyTextareaRef.current.value = compactImageTokens(target.body);
       bodyTextareaRef.current.focus();
     }
     if (titleInputRef.current) {
@@ -823,7 +1004,7 @@ export default function WriterPage() {
     setLiveBody(body);
     setLiveTitle(title);
     if (bodyTextareaRef.current) {
-      bodyTextareaRef.current.value = body;
+      bodyTextareaRef.current.value = compactImageTokens(body);
       bodyTextareaRef.current.focus();
     }
     if (titleInputRef.current) {
@@ -863,7 +1044,7 @@ export default function WriterPage() {
       liveBodyRef.current = nextBody;
       setLiveBody(nextBody);
       if (bodyTextareaRef.current) {
-        bodyTextareaRef.current.value = nextBody;
+        bodyTextareaRef.current.value = compactImageTokens(nextBody);
         bodyTextareaRef.current.focus();
       }
       commitBodyChange(nextBody);
@@ -885,7 +1066,7 @@ export default function WriterPage() {
 
   const handleBodyInput = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const val = event.target.value;
+      const val = expandImageTokens(event.target.value);
       liveBodyRef.current = val;
       const currentDocId = workspaceRef.current?.activeId;
       const currentTitle = titleInputRef.current?.value ?? liveTitleRef.current;
@@ -929,7 +1110,7 @@ export default function WriterPage() {
       window.clearTimeout(syncBodyTimerRef.current);
       syncBodyTimerRef.current = null;
     }
-    const val = bodyTextareaRef.current?.value ?? liveBodyRef.current;
+    const val = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
     liveBodyRef.current = val;
     setLiveBody(val);
     commitBodyChange(val);
@@ -947,7 +1128,7 @@ export default function WriterPage() {
   const handleBodyCompositionEnd = useCallback(
     (event: React.CompositionEvent<HTMLTextAreaElement>) => {
       isBodyComposingRef.current = false;
-      const val = event.currentTarget.value;
+      const val = expandImageTokens(event.currentTarget.value);
       liveBodyRef.current = val;
       const currentDocId = workspaceRef.current?.activeId;
       const currentTitle = titleInputRef.current?.value ?? liveTitleRef.current;
@@ -1040,6 +1221,41 @@ export default function WriterPage() {
       const end = textarea.selectionEnd;
       const val = textarea.value;
       const selected = val.slice(start, end);
+
+      if (format.startsWith('align-')) {
+        const alignment = format.slice('align-'.length) as 'left' | 'center' | 'right';
+        const lines = val.split('\n');
+        const lineAt = (offset: number) => val.slice(0, offset).split('\n').length - 1;
+        const firstSelected = lineAt(start);
+        const lastSelected = lineAt(Math.max(start, end - 1));
+        let paragraphStart = firstSelected;
+        while (
+          paragraphStart > 0 &&
+          (lines[paragraphStart - 1] ?? '').trim() !== '' &&
+          !/^<!-- aieb-align:(left|center|right) -->$/.test(lines[paragraphStart - 1] ?? '')
+        ) paragraphStart -= 1;
+        const starts = new Set<number>([paragraphStart]);
+        for (let line = paragraphStart + 1; line <= lastSelected; line += 1) {
+          if (lines[line]?.trim() && !lines[line - 1]?.trim()) starts.add(line);
+        }
+        const marker = `<!-- aieb-align:${alignment} -->`;
+        const insertedMarkersBefore = (offset: number) =>
+          [...starts].filter((line) => {
+            const lineOffset = lines.slice(0, line).join('\n').length + (line > 0 ? 1 : 0);
+            return lineOffset <= offset && !(line > 0 && /^<!-- aieb-align:(left|center|right) -->$/.test(lines[line - 1] ?? ''));
+          }).length * (marker.length + 1);
+        const insertedBeforeStart = insertedMarkersBefore(start);
+        const insertedBeforeEnd = insertedMarkersBefore(end);
+        for (const line of [...starts].sort((a, b) => b - a)) {
+          if (line > 0 && /^<!-- aieb-align:(left|center|right) -->$/.test(lines[line - 1] ?? '')) lines[line - 1] = marker;
+          else lines.splice(line, 0, marker);
+        }
+        textarea.value = lines.join('\n');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        textarea.focus();
+        textarea.setSelectionRange(start + insertedBeforeStart, end + insertedBeforeEnd);
+        return;
+      }
 
       let newText = '';
       let newStart = start;
@@ -1145,20 +1361,6 @@ export default function WriterPage() {
       setFloatingToolbarPos(null);
     },
     [activeDocument?.title, commitBodyChange, liveTitle, recordHistorySnapshot],
-  );
-
-  const handleAiFeedbackFromSelection = useCallback(
-    (textToReview?: string) => {
-      const snippet = textToReview || selectedSnippet;
-      setRightPanelTab('chat');
-      setRightPanelOpen(true);
-      persistLayout({ rightPanelOpen: true, rightPanelTab: 'chat' });
-      setFloatingToolbarPos(null);
-      if (snippet) {
-        showHistoryFeedback(`💬 선택된 ${snippet.length}글자 문장을 Only Chat에 연결했습니다.`);
-      }
-    },
-    [persistLayout, selectedSnippet, showHistoryFeedback],
   );
 
   const handleTitleInput = useCallback(
@@ -1428,16 +1630,28 @@ export default function WriterPage() {
     }
   };
 
-  const createBook = useCallback(() => {
+  const createBook = useCallback(async () => {
+    if (creatingBookRef.current) return;
     const current = workspaceRef.current;
     if (!current) {
       pendingNewBook.current = true;
       return;
     }
-    focusNewBookTitle.current = true;
-    installWorkspace(createBookDocument(current));
-    setViewMode('edit');
-  }, [installWorkspace]);
+
+    creatingBookRef.current = true;
+    try {
+      // Do not switch documents until the current DOM values, emergency mirror,
+      // IndexedDB workspace, and any linked Markdown file have all saved.
+      if (!(await flushSave())) return;
+      const latest = workspaceRef.current;
+      if (!latest) return;
+      focusNewBookTitle.current = true;
+      installWorkspace(createBookDocument(latest));
+      setViewMode('read');
+    } finally {
+      creatingBookRef.current = false;
+    }
+  }, [flushSave, installWorkspace]);
 
   const selectBook = (id: string) => {
     const current = workspaceRef.current;
@@ -1470,10 +1684,20 @@ export default function WriterPage() {
         toggleBothWings();
         return;
       }
-      // Ctrl/Cmd + N : New book
+      // Ctrl/Cmd + N belongs to the writer, never the browser. Keep editor
+      // fields eligible while letting dialogs and unrelated form controls keep focus.
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault();
-        createBook();
+        const target = event.target;
+        const isWriterEditor = target === bodyTextareaRef.current || target === titleInputRef.current;
+        const isFormControl =
+          target instanceof HTMLElement &&
+          (target.isContentEditable || target.matches('input, textarea, select'));
+        const isDialogTarget =
+          target instanceof HTMLElement &&
+          Boolean(target.closest('[role="dialog"], [aria-modal="true"], dialog'));
+        if ((isFormControl || isDialogTarget) && !isWriterEditor) return;
+        void createBook();
         return;
       }
       // Ctrl/Cmd + S : Save
@@ -1567,6 +1791,68 @@ export default function WriterPage() {
   const documentTitle = liveTitle || activeDocument?.title || '새 책';
   const hasFileChanges = activeDocument?.fileDirty === true;
 
+  const handlePublishActiveNote = useCallback(
+    async (platform: PublishPlatform, customUrl?: string) => {
+      const docId = activeDocument?.id || 'active';
+      const title =
+        (titleInputRef.current?.value ?? (liveTitleRef.current || documentTitle || '무제')).trim() || '무제';
+      const rawBody = bodyTextareaRef.current?.value ?? liveBodyRef.current ?? activeDocument?.body ?? '';
+      const body = expandImageTokens(rawBody);
+      const platformLabel = PUBLISH_PLATFORM_LABELS[platform] || '브런치스토리';
+
+      if (!body.trim() && title === '무제') {
+        setBrunchBatchState({
+          status: 'error',
+          current: 0,
+          total: 0,
+          currentTitle: '',
+          message: '현재 보고 있는 노트가 비어 있습니다. 글을 작성한 뒤 다시 눌러 주세요.',
+        });
+        return;
+      }
+
+      setLastPublishPlatform(platform);
+      const existingRec = findPublishRecordForDoc(brunchRecords, docId, platform);
+      setBrunchBatchState({
+        status: 'running',
+        current: 1,
+        total: 1,
+        currentTitle: title,
+        message: existingRec
+          ? `3F 브라우저에서 "${title}" 글을 ${platformLabel}에 최신 내용으로 덮어쓰는 중...`
+          : `3F 브라우저를 열고 현재 노트 "${title}"을(를) ${platformLabel}에 준비 중...`,
+      });
+
+      try {
+        const res = await publishCurrentNoteTo3F(
+          platform,
+          { id: docId, title, body },
+          customUrl ? { targetUrl: customUrl } : undefined,
+        );
+        setBrunchRecords(res.records);
+        setBrunchBatchState({
+          status: res.result.needsLogin ? 'needs_login' : 'completed',
+          current: 1,
+          total: 1,
+          currentTitle: title,
+          message: res.result.note,
+        });
+        if (!res.result.needsLogin) {
+          setBrunchHistoryOpen(true);
+        }
+      } catch (err) {
+        setBrunchBatchState({
+          status: 'error',
+          current: 0,
+          total: 1,
+          currentTitle: title,
+          message: `${platformLabel} 발행 오류: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    },
+    [activeDocument?.body, activeDocument?.id, brunchRecords, documentTitle],
+  );
+
   // Text metrics (deferred so typing bursts never pay full-document regex/split cost on keystroke frame)
   const charCountWithSpaces = deferredContent.length;
   const charCountNoSpaces = useMemo(() => deferredContent.replace(/\s+/g, '').length, [deferredContent]);
@@ -1575,20 +1861,6 @@ export default function WriterPage() {
     return trimmed ? trimmed.split(/\s+/).length : 0;
   }, [deferredContent]);
   const estimatedReadingMinutes = useMemo(() => Math.max(1, Math.ceil(charCountNoSpaces / 500)), [charCountNoSpaces]);
-
-  // Current word steno hint computed from trailing 64 chars only (O(1) vs O(docLength))
-  const currentWordSteno = useMemo(() => {
-    if (!deferredContent) return null;
-    const tail = deferredContent.slice(-64).trimEnd();
-    const words = tail ? tail.split(/\s+/) : [];
-    const lastWord = words[words.length - 1]?.replace(/[^a-zA-Z]/g, '').toLowerCase();
-    if (!lastWord) return null;
-    return (
-      CORE_STENO_DICTIONARY.find(
-        (item) => item.translation.toLowerCase() === lastWord,
-      ) ?? null
-    );
-  }, [deferredContent]);
 
   // Filtered documents for the left sliding drawer
   const filteredDocuments = useMemo(() => {
@@ -1954,7 +2226,6 @@ export default function WriterPage() {
                 ← 서재
               </button>
               <span className='font-bold'>{documentTitle}</span>
-              <span className='opacity-60'>({wordCount.toLocaleString()}단어 · {charCountNoSpaces.toLocaleString()}자)</span>
             </div>
 
             <div className='flex items-center gap-1.5'>
@@ -1976,47 +2247,212 @@ export default function WriterPage() {
                 <PanelRightIcon size={13} />
                 <span>{rightPanelOpen ? '도구 닫기' : '도구'}</span>
               </button>
-              <button
-                type='button'
-                onClick={() => {
-                  setRightPanelTab('steno');
-                  setRightPanelOpen(true);
-                  persistLayout({ rightPanelOpen: true, rightPanelTab: 'steno' });
-                }}
-                className='btn btn-xs btn-ghost gap-1'
-                title='Plover 속기 패널 열기'
-              >
-                <span
-                  className={`inline-block h-1.5 w-1.5 rounded-full ${
-                    ploverRunning ? 'bg-emerald-400' : 'bg-zinc-400'
-                  }`}
-                />
-                속기
-              </button>
-              <button
-                type='button'
-                className='btn btn-xs btn-outline border-[#8cf0d0]/60 text-[#8cf0d0] hover:bg-[#8cf0d0]/10 gap-1'
-                onClick={() => setIsShareModalOpen(true)}
-                title='이 앱 공유하기'
-              >
-                🎁 공유
-              </button>
-              <button
-                type='button'
-                onClick={() => void handleToggleFullscreen()}
-                className='btn btn-xs btn-ghost'
-                title='배경 가림 전체화면 (F11)'
-              >
-                🖥️ 전체화면
-              </button>
-              <button
-                type='button'
-                onClick={toggleColorMode}
-                className='btn btn-xs btn-ghost p-1'
-                title={`다크/라이트 모드 전환 (${isCurrentDark ? '현재 다크 모드' : '현재 라이트 모드'}, 단축키: Ctrl+Shift+L)`}
-              >
-                {isCurrentDark ? <MoonIcon size={14} color='#38bdf8' /> : <SunIcon size={14} color='#f59e0b' />}
-              </button>
+              {/* Grouped Header Actions: View/Tools & Publish/Share */}
+              <div className='relative z-[70]'>
+                <button
+                  type='button'
+                  onClick={() => setHeaderActionGroup((g) => (g === 'view' ? null : 'view'))}
+                  className={`btn btn-xs gap-1 ${headerActionGroup === 'view' ? 'btn-neutral' : 'btn-ghost border border-base-300/70'}`}
+                  aria-expanded={headerActionGroup === 'view'}
+                  title='속기 · 전체화면 · 화면 테마'
+                >
+                  <span>⚙️ 보기·환경</span>
+                  <span className='text-[9px] opacity-70'>{headerActionGroup === 'view' ? '▲' : '▼'}</span>
+                </button>
+                {headerActionGroup === 'view' && (
+                  <div className='absolute right-0 top-full mt-1.5 z-[130] flex flex-col gap-1 rounded-xl border border-black/20 bg-base-100 p-1.5 shadow-2xl min-w-[175px]'>
+                    <button
+                      type='button'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        setRightPanelTab('steno');
+                        setRightPanelOpen(true);
+                        persistLayout({ rightPanelOpen: true, rightPanelTab: 'steno' });
+                      }}
+                      className='btn btn-xs btn-ghost justify-start gap-2'
+                    >
+                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${ploverRunning ? 'bg-emerald-400' : 'bg-zinc-400'}`} />
+                      <span>Plover 속기 패널</span>
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        void handleToggleFullscreen();
+                      }}
+                      className='btn btn-xs btn-ghost justify-start gap-2'
+                    >
+                      <span>🖥️ 전체화면 (F11)</span>
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        toggleColorMode();
+                      }}
+                      className='btn btn-xs btn-ghost justify-start gap-2'
+                    >
+                      {isCurrentDark ? <MoonIcon size={13} color='#38bdf8' /> : <SunIcon size={13} color='#f59e0b' />}
+                      <span>{isCurrentDark ? '라이트 모드로 전환' : '다크 모드로 전환'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className='relative z-[70]'>
+                <button
+                  type='button'
+                  onClick={() => setHeaderActionGroup((g) => (g === 'publish' ? null : 'publish'))}
+                  className={`btn btn-xs gap-1 ${headerActionGroup === 'publish' ? 'btn-primary font-bold' : 'btn-ghost border border-base-300/70'}`}
+                  aria-expanded={headerActionGroup === 'publish'}
+                  title='브런치 · 네이버 · 글 출시 · 공유 · Drive'
+                >
+                  <span>
+                    {brunchBatchState.status === 'running'
+                      ? `📤 (${brunchBatchState.current}/${brunchBatchState.total})`
+                      : '📤 발행·공유'}
+                  </span>
+                  <span className='text-[9px] opacity-70'>{headerActionGroup === 'publish' ? '▲' : '▼'}</span>
+                </button>
+                {headerActionGroup === 'publish' && (
+                  <div className='absolute right-0 top-full mt-1.5 z-[130] flex flex-col gap-1 rounded-xl border border-black/20 bg-base-100 p-1.5 shadow-2xl min-w-[195px]'>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start gap-1.5 font-semibold text-amber-500'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        setPublishStudioOpen(true);
+                      }}
+                    >
+                      <span>🛡 안전 발행 · 연동 스튜디오</span>
+                    </button>
+                    <button
+                      type='button'
+                      className={`btn btn-xs justify-start gap-1.5 font-semibold ${smartPublishOpen ? 'btn-primary' : 'btn-ghost text-sky-400'}`}
+                      onClick={async () => {
+                        setHeaderActionGroup(null);
+                        const nextOpen = !smartPublishOpen;
+                        setSmartPublishOpen(nextOpen);
+                        if (!nextOpen) return;
+                        setSmartPublishLoading(true);
+                        try {
+                          const docs = (workspace?.documents || []).map((doc) => ({
+                            id: doc.id,
+                            title: doc.id === activeDocument?.id ? (titleInputRef.current?.value ?? (liveTitleRef.current || doc.title || '무제')) : (doc.title || '무제'),
+                            body: expandImageTokens(doc.id === activeDocument?.id ? (bodyTextareaRef.current?.value ?? liveBodyRef.current ?? doc.body ?? '') : (doc.body || '')),
+                          }));
+                          const plan = await analyzeRecentNotesAndProposeCandidates(docs, brunchRecords);
+                          setSmartPublishPlan(plan);
+                          const first = plan.candidates[0] || null;
+                          if (first) {
+                            setSelectedCandidateId(first.id);
+                            setSelectedPlatform(first.recommendedPlatform);
+                            const q = first.imageQueries[0] || first.title;
+                            setImageQueryInput(q);
+                            setImageSearching(true);
+                            const imgs = await searchGoogleImages(q, 6);
+                            setImageResults(imgs);
+                            setSelectedImageUrls(imgs.slice(0, 2).map((x) => x.url));
+                            setImageSearching(false);
+                          }
+                        } finally {
+                          setSmartPublishLoading(false);
+                        }
+                      }}
+                    >
+                      <span>✨ AI 글 출시 스튜디오</span>
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start text-amber-400 font-semibold'
+                      disabled={brunchBatchState.status === 'running'}
+                      title='현재 보고 있는 노트를 3F 브라우저 브런치 에디터에 형식·이미지와 함께 올리거나 덮어쓰기'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        void handlePublishActiveNote('brunch');
+                      }}
+                    >
+                      <span>{brunchBatchState.status === 'running' && lastPublishPlatform === 'brunch' ? '☕ 브런치 준비 중...' : '☕ 브런치스토리 발행'}</span>
+                    </button>
+                    {Object.keys(brunchRecords).length > 0 && (
+                      <button
+                        type='button'
+                        className='btn btn-xs btn-ghost justify-start'
+                        onClick={() => {
+                          setHeaderActionGroup(null);
+                          setBrunchHistoryOpen((v) => !v);
+                        }}
+                      >
+                        <span>🔗 발행 바로가기 ({Object.keys(brunchRecords).length})</span>
+                      </button>
+                    )}
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start text-emerald-400 font-semibold'
+                      disabled={brunchBatchState.status === 'running'}
+                      title='현재 보고 있는 노트를 3F 브라우저 네이버 블로그 에디터에 올리거나 덮어쓰기'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        void handlePublishActiveNote('naver');
+                      }}
+                    >
+                      <span>{brunchBatchState.status === 'running' && lastPublishPlatform === 'naver' ? '🟢 네이버 준비 중...' : '🟢 네이버 블로그 발행'}</span>
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start text-teal-400 font-semibold'
+                      disabled={brunchBatchState.status === 'running'}
+                      title='현재 보고 있는 노트를 3F 브라우저 벨로그 에디터에 올리거나 덮어쓰기'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        void handlePublishActiveNote('velog');
+                      }}
+                    >
+                      <span>🌐 벨로그 발행</span>
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start text-indigo-400 font-semibold'
+                      disabled={brunchBatchState.status === 'running'}
+                      title='티스토리·미디엄·기타 블로그 글쓰기 URL로 현재 노트 발행 및 덮어쓰기'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        const existingCustom = activeDocument?.id
+                          ? findPublishRecordForDoc(brunchRecords, activeDocument.id, 'custom')
+                          : undefined;
+                        if (existingCustom?.url) {
+                          setCustomPublishUrlInput(existingCustom.url);
+                        }
+                        setCustomPublishOpen((v) => !v);
+                      }}
+                    >
+                      <span>🌐 다른 플랫폼(URL) 발행</span>
+                    </button>
+                    <div className='my-0.5 h-px bg-base-300' />
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost justify-start text-[#8cf0d0]'
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        setIsShareModalOpen(true);
+                      }}
+                    >
+                      <span>🎁 이 앱 공유하기</span>
+                    </button>
+                    <button
+                      type='button'
+                      className={`btn btn-xs btn-ghost justify-start ${driveSyncState.connected ? 'text-emerald-400 font-semibold' : ''}`}
+                      onClick={() => {
+                        setHeaderActionGroup(null);
+                        setIsDriveModalOpen(true);
+                      }}
+                    >
+                      <span>☁️ Google Drive 동기화</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <button
                 type='button'
                 className={`btn btn-xs gap-1.5 ${
@@ -2025,6 +2461,7 @@ export default function WriterPage() {
                     : 'btn-ghost text-sky-400 hover:bg-sky-500/10'
                 }`}
                 onClick={() => {
+                  setHeaderActionGroup(null);
                   setRightPanelTab('chat');
                   setRightPanelOpen(true);
                   persistLayout({ rightPanelOpen: true, rightPanelTab: 'chat' });
@@ -2036,43 +2473,11 @@ export default function WriterPage() {
               </button>
               <button
                 type='button'
-                className='btn btn-xs btn-outline btn-warning gap-1 font-semibold'
-                onClick={() => {
-                  setRightPanelTab('chat');
-                  setRightPanelOpen(true);
-                  persistLayout({ rightPanelOpen: true, rightPanelTab: 'chat' });
-                  const title = titleInputRef.current?.value ?? (liveTitleRef.current || documentTitle || '무제');
-                  const body = liveBodyRef.current || deferredContent || '';
-                  void publishManuscriptTo3F('brunch', title, body);
-                }}
-                title='브런치스토리 3F 발행 가이드 및 원고 자동 입력'
+                className='btn btn-xs btn-ghost'
+                onClick={() => setIsOnboardingOpen(true)}
+                title='앱 소개 및 AI 자동 셋업 안내 보기'
               >
-                ☕ 브런치
-              </button>
-              <button
-                type='button'
-                className='btn btn-xs btn-outline btn-success gap-1 font-semibold'
-                onClick={() => {
-                  setRightPanelTab('chat');
-                  setRightPanelOpen(true);
-                  persistLayout({ rightPanelOpen: true, rightPanelTab: 'chat' });
-                  const title = titleInputRef.current?.value ?? (liveTitleRef.current || documentTitle || '무제');
-                  const body = liveBodyRef.current || deferredContent || '';
-                  void publishManuscriptTo3F('naver', title, body);
-                }}
-                title='네이버 블로그 3F 발행 가이드 및 브라우저 열기'
-              >
-                🟢 네이버
-              </button>
-              <button
-                type='button'
-                className={`btn btn-xs gap-1 ${
-                  driveSyncState.connected ? 'btn-ghost text-emerald-500 font-bold' : 'btn-ghost'
-                }`}
-                onClick={() => setIsDriveModalOpen(true)}
-                title='Google Drive 클라우드 동기화'
-              >
-                ☁️
+                ? 안내
               </button>
               <button
                 type='button'
@@ -2239,6 +2644,384 @@ export default function WriterPage() {
               style={{ contain: 'layout style' }}
             >
               {/* Desk Top Tab & Controls */}
+              {brunchBatchState.status !== 'idle' && (
+                <div className='flex items-center justify-between gap-3 bg-amber-500/10 border-b border-amber-500/25 px-5 py-2.5 text-xs text-amber-950 dark:text-amber-100'>
+                  <div className='flex items-center gap-2'>
+                    <span>📤</span>
+                    <span>{brunchBatchState.message}</span>
+                  </div>
+                  <div className='flex items-center gap-2'>
+                    {brunchBatchState.status === 'needs_login' && (
+                      <button
+                        type='button'
+                        className='btn btn-xs btn-warning font-bold'
+                        onClick={() => void handlePublishActiveNote(lastPublishPlatform)}
+                      >
+                        로그인 완료 · 현재 글 바로 채우기
+                      </button>
+                    )}
+                    {brunchBatchState.status !== 'running' && (
+                      <button
+                        type='button'
+                        className='btn btn-xs btn-ghost'
+                        onClick={() => setBrunchBatchState({ status: 'idle', current: 0, total: 0, currentTitle: '', message: '' })}
+                      >
+                        닫기
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {customPublishOpen && (
+                <div className='flex flex-wrap items-center justify-between gap-2 bg-indigo-500/10 border-b border-indigo-500/25 px-5 py-2 text-xs'>
+                  <div className='flex flex-wrap items-center gap-2 flex-1'>
+                    <span className='font-semibold'>🌐 외부 플랫폼 글쓰기 URL:</span>
+                    <input
+                      type='url'
+                      className='input input-xs input-bordered flex-1 min-w-[240px]'
+                      placeholder='예: https://myblog.tistory.com/manage/newpost 또는 https://medium.com/new-story'
+                      value={customPublishUrlInput}
+                      onChange={(e) => setCustomPublishUrlInput(e.target.value)}
+                    />
+                  </div>
+                  <div className='flex items-center gap-1.5'>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-outline'
+                      onClick={() => void handlePublishActiveNote('tistory')}
+                    >
+                      티스토리
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-outline'
+                      onClick={() => void handlePublishActiveNote('medium')}
+                    >
+                      미디엄
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-primary font-bold'
+                      disabled={!customPublishUrlInput.trim() || brunchBatchState.status === 'running'}
+                      onClick={() => {
+                        const url = customPublishUrlInput.trim();
+                        if (!url) return;
+                        setCustomPublishOpen(false);
+                        void handlePublishActiveNote('custom', url);
+                      }}
+                    >
+                      이 주소로 발행·덮어쓰기
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost'
+                      onClick={() => setCustomPublishOpen(false)}
+                    >
+                      닫기
+                    </button>
+                  </div>
+                </div>
+              )}
+              {smartPublishOpen && (
+                <div className='border-b border-primary/25 bg-primary/5 px-5 py-3 text-xs'>
+                  <div className='mb-2 flex items-center justify-between gap-2'>
+                    <strong className='font-bold text-base-content'>
+                      ✨ AI 글 출시 스튜디오 (최근 패턴 학습 · 후보 선택 · 구글 이미지 자동 삽입)
+                    </strong>
+                    <button type='button' className='btn btn-xs btn-ghost' onClick={() => setSmartPublishOpen(false)}>닫기</button>
+                  </div>
+                  {smartPublishLoading ? (
+                    <div className='py-3 opacity-80'>최근 노트들의 문체·주제 패턴을 익히고 출시 후보와 구글 이미지를 찾고 있어요...</div>
+                  ) : smartPublishPlan ? (
+                    <div className='grid gap-3'>
+                      <div className='rounded-lg border border-primary/20 bg-base-100 px-3 py-2'>
+                        <span className='font-semibold text-primary'>최근 글 패턴 요약:</span>{' '}
+                        <span>{smartPublishPlan.patternSummary}</span>
+                      </div>
+                      <div className='grid gap-1.5'>
+                        <div className='font-semibold opacity-80'>출시할 후보를 선택해 주세요:</div>
+                        <div className='grid gap-1.5 md:grid-cols-2'>
+                          {smartPublishPlan.candidates.map((cand: PublishCandidate) => {
+                            const active = cand.id === selectedCandidateId;
+                            return (
+                              <button
+                                key={cand.id}
+                                type='button'
+                                className={`text-left rounded-lg border px-3 py-2 transition ${active ? 'border-primary bg-primary/10' : 'border-base-300 bg-base-100 hover:border-primary/50'}`}
+                                onClick={async () => {
+                                  setSelectedCandidateId(cand.id);
+                                  setSelectedPlatform(cand.recommendedPlatform);
+                                  const q = cand.imageQueries[0] || cand.title;
+                                  setImageQueryInput(q);
+                                  setImageSearching(true);
+                                  const imgs = await searchGoogleImages(q, 6);
+                                  setImageResults(imgs);
+                                  setSelectedImageUrls(imgs.slice(0, 2).map((x) => x.url));
+                                  setImageSearching(false);
+                                }}
+                              >
+                                <div className='flex items-center justify-between gap-2 font-bold'>
+                                  <span className='truncate'>{cand.title}</span>
+                                  <span className='badge badge-xs'>{cand.recommendedPlatform === 'naver' ? '네이버 추천' : '브런치 추천'}</span>
+                                </div>
+                                <div className='mt-1 opacity-75 line-clamp-2'>{cand.reason}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className='rounded-lg border border-base-300 bg-base-100 p-2.5'>
+                        <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+                          <span className='font-semibold'>🖼️ 구글 이미지 자동 큐레이션 (선택한 이미지가 본문에 자동 배치됩니다)</span>
+                          <div className='flex items-center gap-1'>
+                            <input
+                              type='text'
+                              className='input input-xs input-bordered w-48'
+                              value={imageQueryInput}
+                              onChange={(e) => setImageQueryInput(e.target.value)}
+                              placeholder='구글 이미지 검색어'
+                            />
+                            <button
+                              type='button'
+                              className='btn btn-xs btn-outline'
+                              disabled={imageSearching}
+                              onClick={async () => {
+                                if (!imageQueryInput.trim()) return;
+                                setImageSearching(true);
+                                const imgs = await searchGoogleImages(imageQueryInput.trim(), 6);
+                                setImageResults(imgs);
+                                setSelectedImageUrls(imgs.slice(0, 2).map((x) => x.url));
+                                setImageSearching(false);
+                              }}
+                            >
+                              {imageSearching ? '검색 중...' : '🔍 다시 찾기'}
+                            </button>
+                          </div>
+                        </div>
+                        {imageSearching ? (
+                          <div className='py-2 opacity-70'>구글 이미지에서 관련 사진을 가져오는 중...</div>
+                        ) : imageResults.length === 0 ? (
+                          <div className='py-1 opacity-60'>검색된 이미지가 없습니다. 위 검색어를 바꿔서 다시 찾아보세요.</div>
+                        ) : (
+                          <div className='flex flex-wrap gap-2'>
+                            {imageResults.map((img) => {
+                              const checked = selectedImageUrls.includes(img.url);
+                              return (
+                                <button
+                                  key={img.url}
+                                  type='button'
+                                  onClick={() => {
+                                    setSelectedImageUrls((prev) =>
+                                      prev.includes(img.url) ? prev.filter((u) => u !== img.url) : [...prev, img.url],
+                                    );
+                                  }}
+                                  className={`relative overflow-hidden rounded-lg border-2 w-24 h-16 ${checked ? 'border-primary ring-2 ring-primary/30' : 'border-base-300 opacity-70'}`}
+                                  title={`${img.source}: ${img.title}`}
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={img.thumbUrl || img.url} alt={img.title} className='w-full h-full object-cover' />
+                                  <span className={`absolute top-1 right-1 badge badge-xs ${checked ? 'badge-primary' : 'badge-ghost'}`}>
+                                    {checked ? '✓' : '+'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                      <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <div className='flex items-center gap-2'>
+                          <span className='font-semibold'>출시 대상:</span>
+                          <button
+                            type='button'
+                            className={`btn btn-xs ${selectedPlatform === 'brunch' ? 'btn-warning' : 'btn-outline'}`}
+                            onClick={() => setSelectedPlatform('brunch')}
+                          >
+                            ☕ 브런치스토리
+                          </button>
+                          <button
+                            type='button'
+                            className={`btn btn-xs ${selectedPlatform === 'naver' ? 'btn-success' : 'btn-outline'}`}
+                            onClick={() => setSelectedPlatform('naver')}
+                          >
+                            🟢 네이버 블로그
+                          </button>
+                        </div>
+                        <button
+                          type='button'
+                          className='btn btn-xs btn-primary font-bold'
+                          disabled={!selectedCandidateId || brunchBatchState.status === 'running'}
+                          onClick={async () => {
+                            const cand = smartPublishPlan.candidates.find((c) => c.id === selectedCandidateId);
+                            if (!cand) return;
+                            const chosenImgs = imageResults.filter((img) => selectedImageUrls.includes(img.url));
+                            const expandedCandBody = expandImageTokens(cand.body);
+                            const enrichedBody = buildImmersiveArticleWithImages(expandedCandBody, chosenImgs);
+                            setLastPublishPlatform(selectedPlatform);
+                            setBrunchBatchState({
+                              status: 'running',
+                              current: 1,
+                              total: 1,
+                              currentTitle: cand.title,
+                              message: `✨ "${cand.title}"에 이미지 ${chosenImgs.length}장을 담아 ${selectedPlatform === 'naver' ? '네이버 블로그' : '브런치'}로 자동 출시 중...`,
+                            });
+                            const docId = cand.docId || activeDocument?.id || 'active';
+                            const res = await publishCurrentNoteTo3F(selectedPlatform, {
+                              id: docId,
+                              title: cand.title,
+                              subtitle: cand.subtitle,
+                              body: enrichedBody,
+                            });
+                            setBrunchRecords(res.records);
+                            if (!res.result.needsLogin) {
+                              setBrunchHistoryOpen(true);
+                            }
+                            setBrunchBatchState({
+                              status: res.result.needsLogin ? 'needs_login' : 'completed',
+                              current: 1,
+                              total: 1,
+                              currentTitle: cand.title,
+                              message: res.result.needsLogin
+                                ? res.result.note
+                                : `✅ "${cand.title}" (이미지 ${chosenImgs.length}장 포함) ${selectedPlatform === 'naver' ? '네이버 블로그' : '브런치'} 자동 입력 완료!`,
+                            });
+                            setSmartPublishOpen(false);
+                          }}
+                        >
+                          🚀 선택한 글 · 이미지로 자동 출시하기
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+              {brunchHistoryOpen && Object.keys(brunchRecords).length > 0 && (
+                <div className='border-b border-amber-500/20 bg-amber-500/5 px-5 py-3 text-xs'>
+                  <div className='mb-2 flex items-center justify-between gap-2'>
+                    <strong className='font-bold text-amber-950 dark:text-amber-100'>
+                      🔗 플랫폼 발행 기록 · 바로가기 ({Object.keys(brunchRecords).length}건)
+                    </strong>
+                    <div className='flex items-center gap-2'>
+                      <button
+                        type='button'
+                        className='btn btn-xs btn-outline btn-warning'
+                        disabled={brunchBatchState.status === 'running'}
+                        onClick={() => void handlePublishActiveNote(lastPublishPlatform)}
+                      >
+                        ↻ 현재 노트 덮어쓰기
+                      </button>
+                      <button type='button' className='btn btn-xs btn-ghost' onClick={() => setBrunchHistoryOpen(false)}>접기</button>
+                    </div>
+                  </div>
+                  <div className='grid gap-1.5 max-h-44 overflow-y-auto'>
+                    {Object.values(brunchRecords).map((rec) => {
+                      const plat: PublishPlatform = rec.platform || 'brunch';
+                      const platLabel = PUBLISH_PLATFORM_LABELS[plat] || plat;
+                      const matchedDoc = workspace?.documents.find((d) => d.id === rec.docId);
+                      const curTitle = matchedDoc?.id === activeDocument?.id ? (titleInputRef.current?.value ?? (liveTitleRef.current || matchedDoc?.title || rec.title)) : (matchedDoc?.title || rec.title);
+                      const curBodyRaw = matchedDoc?.id === activeDocument?.id ? (bodyTextareaRef.current?.value ?? liveBodyRef.current ?? matchedDoc?.body ?? '') : (matchedDoc?.body || '');
+                      const curBody = expandImageTokens(curBodyRaw);
+                      const modified = Boolean(matchedDoc && hashNoteContent(curTitle, curBody) !== rec.bodyHash);
+                      const recKey = rec.key || `${rec.docId}:${plat}`;
+                      return (
+                        <div key={recKey} className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-base-100 px-3 py-1.5'>
+                          <div className='flex items-center gap-1.5 min-w-0'>
+                            <span className='badge badge-xs badge-outline shrink-0'>{platLabel}</span>
+                            <button
+                              type='button'
+                              className='text-left font-semibold hover:underline truncate max-w-[230px]'
+                              onClick={() => matchedDoc && selectBook(matchedDoc.id)}
+                              title='이 노트로 이동하기'
+                            >
+                              {rec.title}
+                            </button>
+                          </div>
+                          <span className='opacity-70 truncate max-w-[260px]'>
+                            {modified ? '✏️ 수정됨(덮어쓰기 가능)' : '✓ 최신 동기화'} · {rec.url.replace(/^https?:\/\//, '')}
+                          </span>
+                          <div className='flex items-center gap-1'>
+                            <button
+                              type='button'
+                              className='btn btn-xs btn-ghost'
+                              onClick={async () => {
+                                const opened = await openUrlIn3F(rec.url, rec.tabId);
+                                if (!opened.ok) {
+                                  setBrunchBatchState({
+                                    status: 'error',
+                                    current: 0,
+                                    total: 1,
+                                    currentTitle: rec.title,
+                                    message: `바로가기 열기 실패: ${opened.error || '3F 브라우저 연결을 확인해 주세요.'}`,
+                                  });
+                                } else {
+                                  setBrunchBatchState({
+                                    status: 'completed',
+                                    current: 1,
+                                    total: 1,
+                                    currentTitle: rec.title,
+                                    message: `↗ 3F 브라우저에서 "${rec.title}" (${platLabel}) 페이지를 열었습니다.`,
+                                  });
+                                }
+                              }}
+                              title='3F 브라우저에서 이 글 바로 열기'
+                            >
+                              ↗ 바로가기
+                            </button>
+                            <button
+                              type='button'
+                              className='btn btn-xs btn-ghost'
+                              onClick={async () => {
+                                const st = await get3FBrowserStatus();
+                                if (st?.activeUrl && /^https?:\/\//i.test(st.activeUrl)) {
+                                  const next = saveBrunchPublishRecord({
+                                    ...rec,
+                                    key: recKey,
+                                    platform: plat,
+                                    url: st.activeUrl,
+                                    tabId: st.tabId || rec.tabId,
+                                    uploadedAt: new Date().toISOString(),
+                                  });
+                                  setBrunchRecords(next);
+                                  setBrunchBatchState({ status: 'completed', current: 1, total: 1, currentTitle: rec.title, message: `🔗 "${rec.title}" 바로가기 주소가 ${st.activeUrl} 로 업데이트되었어요.` });
+                                } else {
+                                  setBrunchBatchState({ status: 'completed', current: 1, total: 1, currentTitle: rec.title, message: '3F 브라우저에서 해당 글 탭을 띄운 뒤 다시 눌러 주세요.' });
+                                }
+                              }}
+                              title='현재 3F 브라우저에 열린 글 주소를 이 노트의 바로가기로 저장'
+                            >
+                              🔗 주소 연결
+                            </button>
+                            {matchedDoc && (
+                              <button
+                                type='button'
+                                className='btn btn-xs btn-outline btn-warning'
+                                onClick={async () => {
+                                  setLastPublishPlatform(plat);
+                                  const res = await publishCurrentNoteTo3F(
+                                    plat,
+                                    { id: matchedDoc.id, title: curTitle, body: curBody },
+                                    { targetUrl: rec.url },
+                                  );
+                                  setBrunchRecords(res.records);
+                                  setBrunchBatchState({
+                                    status: res.result.needsLogin ? 'needs_login' : 'completed',
+                                    current: 1,
+                                    total: 1,
+                                    currentTitle: curTitle,
+                                    message: res.result.note,
+                                  });
+                                }}
+                              >
+                                ↻ 덮어쓰기
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {recoveryPrompt && (
                 <div className='flex items-center justify-between gap-3 bg-amber-500/15 border-b border-amber-500/30 px-5 py-2.5 text-xs text-amber-900 dark:text-amber-200 animate-fade-in'>
                   <div className='flex items-center gap-2'>
@@ -2274,45 +3057,71 @@ export default function WriterPage() {
               <div className='flex shrink-0 flex-wrap items-center justify-between border-b border-black/10 px-5 py-3'>
                 <div className='flex items-center gap-2'>
                   <div className='join border border-base-300'>
+
+
                     <button
                       type='button'
-                      className={`join-item btn btn-xs ${viewMode === 'edit' ? 'btn-primary font-bold' : 'btn-ghost'}`}
-                      aria-pressed={viewMode === 'edit'}
-                      onClick={() => setViewMode('edit')}
+                      className={`join-item btn btn-xs ${viewMode === 'book' ? 'btn-primary font-bold' : 'btn-ghost'}`}
+                      aria-pressed={viewMode === 'book'}
+                      onClick={() => setViewMode('book')}
                     >
-                      ✏️ 집필
+                      📚 책·공동집필
                     </button>
                     <button
                       type='button'
-                      className={`join-item btn btn-xs ${viewMode === 'read' ? 'btn-primary font-bold' : 'btn-ghost'}`}
-                      aria-pressed={viewMode === 'read'}
-                      onClick={() => setViewMode('read')}
+                      className={`join-item btn btn-xs ${viewMode === 'recall' ? 'btn-primary font-bold' : 'btn-ghost'}`}
+                      aria-pressed={viewMode === 'recall'}
+                      onClick={() => setViewMode('recall')}
                     >
-                      📖 읽기
+                      🧠 복기
+                    </button>
+                    <button
+                      type='button'
+                      className={`join-item btn btn-xs ${viewMode === 'all-auto' ? 'btn-warning font-bold' : 'btn-ghost'}`}
+                      aria-pressed={viewMode === 'all-auto'}
+                      onClick={() => setViewMode('all-auto')}
+                    >
+                      ⚡ 올 오토
                     </button>
                   </div>
+                  <button
+                    type='button'
+                    onClick={() => setIsBlueCloudModalOpen(true)}
+                    className={`btn btn-xs gap-1 ${
+                      blueCloudSession
+                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/40'
+                        : 'btn-ghost border border-base-300'
+                    }`}
+                    title='블루클라우드 공동집필 계정 로그인'
+                  >
+                    <span>☁️</span>
+                    <span>{blueCloudSession ? `@${blueCloudSession.username}` : '블루클라우드'}</span>
+                  </button>
+                  {isDeveloperBlueCloudSession(blueCloudSession) && (
+                    <button
+                      type='button'
+                      onClick={() => setIsBlueCloudModalOpen(true)}
+                      className='btn btn-xs gap-1 bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30 font-bold'
+                      title='개발자 전용: GitHub 최신 버전 + 인스톨러/언인스톨러 출시 (Push Now)'
+                    >
+                      <span>🚀</span>
+                      <span>Push Now</span>
+                    </button>
+                  )}
                   <span className='hidden text-xs opacity-60 sm:inline'>
                     {viewMode === 'edit'
                       ? rightPanelOpen
                         ? '우측 패널에서 실시간 미리보기가 동작 중입니다.'
                         : '중앙 집중 집필 모드입니다.'
-                      : '작성된 원고의 책 레이아웃을 확인합니다.'}
+                      : viewMode === 'book'
+                        ? '출판 책 형태(페이지 넘김 · 작성자 표시 · #피드백 · 공동집필) 모드입니다.'
+                        : viewMode === 'all-auto'
+                          ? '별도 설정 없이 1클릭 동의로 #태그·Secom 목표 기반 All-Auto AI 기억 게임을 실행합니다.'
+                          : '작성된 원고의 책 레이아웃을 확인합니다.'}
                   </span>
                 </div>
 
-                {/* Undo / Redo Toolbar Controls */}
                 <div className='flex items-center gap-1.5'>
-                  <button
-                    type='button'
-                    onClick={handleUndo}
-                    disabled={historyIndex <= 0}
-                    className='btn btn-xs btn-ghost gap-1 disabled:opacity-25'
-                    title='실행 취소 (Ctrl+Z)'
-                  >
-                    <span>↶</span>
-                    <span className='hidden md:inline'>실행 취소</span>
-                    <kbd className='kbd kbd-xs opacity-70'>Ctrl+Z</kbd>
-                  </button>
                   <button
                     type='button'
                     onClick={handleRedo}
@@ -2324,34 +3133,92 @@ export default function WriterPage() {
                     <span className='hidden md:inline'>다시 실행</span>
                     <kbd className='kbd kbd-xs opacity-70'>Ctrl+Y</kbd>
                   </button>
-                  {historyFeedback && (
-                    <span className='text-[10px] text-primary font-medium px-2 py-0.5 rounded bg-primary/10 border border-primary/20 animate-fade-in truncate max-w-[220px]'>
-                      {historyFeedback}
-                    </span>
-                  )}
                 </div>
-
-                <div className='flex items-center gap-2 text-xs opacity-75'>
-                  <span>
-                    <strong>{wordCount.toLocaleString()}</strong> 단어
-                  </span>
-                  <span>·</span>
-                  <span>
-                    <strong>{charCountNoSpaces.toLocaleString()}</strong> 글자
-                  </span>
-                  <span>·</span>
-                  <span>완독 약 {estimatedReadingMinutes}분</span>
-                </div>
+                <div className='text-xs opacity-75'>완독 약 {estimatedReadingMinutes}분</div>
               </div>
 
               {/* Desk Main Body */}
-              {viewMode === 'edit' ? (
+              {viewMode === 'all-auto' ? (
+                <div className='flex-1 overflow-y-auto bg-[#181512] p-5 md:p-8'>
+                  <div className='max-w-4xl mx-auto space-y-4'>
+                    <AllAutoRecallMinigame
+                      notes={[
+                        {
+                          id: activeDocument.id,
+                          title: titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title || '제목 없는 노트'),
+                          body: bodyTextareaRef.current?.value ?? liveBodyRef.current,
+                        },
+                        ...(workspace?.documents || [])
+                          .filter((doc) => doc.id !== activeDocument.id)
+                          .map((doc) => ({
+                            id: doc.id,
+                            title: doc.title || '제목 없는 노트',
+                            body: doc.body,
+                          })),
+                      ]}
+                    />
+                  </div>
+                </div>
+              ) : viewMode === 'recall' ? (
+                <RecallStudioMode
+                  activeNote={{
+                    id: activeDocument.id,
+                    title: titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title || '제목 없는 노트'),
+                    body: bodyTextareaRef.current?.value ?? liveBodyRef.current,
+                  }}
+                  allNotes={(workspace?.documents || []).map((doc) => ({
+                    id: doc.id,
+                    title: doc.title || '제목 없는 노트',
+                    body: doc.id === activeDocument.id
+                      ? (bodyTextareaRef.current?.value ?? liveBodyRef.current)
+                      : doc.body,
+                  }))}
+                  onAppendToActiveNote={(addition) => {
+                    const cur = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
+                    const nextMd = cur + addition;
+                    liveBodyRef.current = nextMd;
+                    setLiveBody(nextMd);
+                    if (bodyTextareaRef.current) {
+                      bodyTextareaRef.current.value = compactImageTokens(nextMd);
+                    }
+                    commitBodyChange(nextMd);
+                  }}
+                />
+              ) : viewMode === 'book' ? (
+                <CollabBookMode
+                  documentId={activeDocument.id}
+                  title={titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title || '제목 없는 책')}
+                  markdownBody={expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current)}
+                  onSyncMarkdownBack={(nextMd) => {
+                    liveBodyRef.current = nextMd;
+                    setLiveBody(nextMd);
+                    if (bodyTextareaRef.current) {
+                      bodyTextareaRef.current.value = compactImageTokens(nextMd);
+                    }
+                    commitBodyChange(nextMd);
+                  }}
+                  blueCloudSession={blueCloudSession}
+                  onOpenBlueCloudLogin={() => setIsBlueCloudModalOpen(true)}
+                />
+              ) : viewMode === 'read' || viewMode === 'edit' ? (
                 <div className='flex min-h-[500px] flex-1 flex-col'>
                   {/* Notion Top Quick Format Ribbon */}
                   <NotionTopRibbon
                     onApplyFormat={handleApplyFormat}
-                    onAiFeedback={() => handleAiFeedbackFromSelection()}
-                    hasSelection={!!selectedSnippet}
+                                        hasSelection={!!selectedSnippet}
+                    onOpenHandDrawing={() => setIsHandDrawingOpen(true)}
+                    onOpenNightStar={() => setIsNightStarOpen(true)}
+                    onOpenAiTutor={() => setIsAiTutorOpen(true)}
+                    onOpenInAppLibrary={() => setIsInAppLibraryOpen(true)}
+                    onOpenGrowthTree={() => setIsGrowthTreeOpen(true)}
+                    onOpen3DForest={() => {
+                      invoke<{ skills: SkillNode[] }>('growth_get_state')
+                        .then((st) => setVillageSkills(st.skills))
+                        .catch(() => {});
+                      setIs3DForestOpen(true);
+                    }}
+                    zoomPercent={editorZoomPercent}
+                    onChangeZoom={handleChangeZoom}
                   />
 
                   <div className='flex flex-1 flex-col p-5 md:p-8 relative' style={{ contain: 'layout style' }}>
@@ -2375,6 +3242,25 @@ export default function WriterPage() {
                       style={{
                         imeMode: 'active',
                         caretColor: 'currentColor',
+                        fontSize: `${(16 * editorZoomPercent) / 100}px`,
+                      }}
+                    />
+
+                    <WriterImageStrip
+                      markdownBody={liveBody}
+                      onRemoveImage={(img) => {
+                        const cur = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
+                        const compactedToken = compactImageTokens(img.rawMatch);
+                        const nextMd = cur
+                          .replace(img.rawMatch, '')
+                          .replace(compactedToken, '')
+                          .replace(/\n{3,}/g, '\n\n');
+                        liveBodyRef.current = nextMd;
+                        setLiveBody(nextMd);
+                        if (bodyTextareaRef.current) {
+                          bodyTextareaRef.current.value = compactImageTokens(nextMd);
+                        }
+                        commitBodyChange(nextMd);
                       }}
                     />
 
@@ -2384,8 +3270,9 @@ export default function WriterPage() {
                     <textarea
                       id='writer-body'
                       ref={bodyTextareaRef}
+                      readOnly={sharedNoteSession?.docId === activeDocument.id && sharedNoteSession.permission === 'read'}
                       className='min-h-[420px] flex-1 resize-none bg-transparent text-base md:text-lg leading-relaxed outline-none placeholder:opacity-30 font-sans'
-                      defaultValue={activeDocument.body}
+                      defaultValue={compactImageTokens(activeDocument.body)}
                       onChange={handleBodyInput}
                       onBlur={handleBodyBlur}
                       onSelect={handleBodySelect}
@@ -2414,6 +3301,13 @@ export default function WriterPage() {
                                 const reader = new FileReader();
                                 reader.onload = () => {
                                   const result = typeof reader.result === 'string' ? reader.result : '';
+                                  if (result && isTauriAppPlatform()) {
+                                    void invoke('studio_save_image_asset', {
+                                      dataUrl: result,
+                                      sourceKind: 'paste',
+                                      preferredName: file.name || 'pasted_image',
+                                    }).catch(() => {});
+                                  }
                                   resolve(result ? `![${file.name || 'image'}](${result})` : '');
                                 };
                                 reader.onerror = () => resolve('');
@@ -2426,7 +3320,7 @@ export default function WriterPage() {
                           const insertText = `\n${valid.join('\n')}\n`;
                           const start = textarea.selectionStart ?? textarea.value.length;
                           const end = textarea.selectionEnd ?? textarea.value.length;
-                          textarea.setRangeText(insertText, start, end, 'end');
+                          textarea.setRangeText(compactImageTokens(insertText), start, end, 'end');
                           textarea.dispatchEvent(new Event('input', { bubbles: true }));
                         });
                       }}
@@ -2450,6 +3344,13 @@ export default function WriterPage() {
                                 const reader = new FileReader();
                                 reader.onload = () => {
                                   const result = typeof reader.result === 'string' ? reader.result : '';
+                                  if (result && isTauriAppPlatform()) {
+                                    void invoke('studio_save_image_asset', {
+                                      dataUrl: result,
+                                      sourceKind: 'paste',
+                                      preferredName: file.name || 'pasted_image',
+                                    }).catch(() => {});
+                                  }
                                   resolve(result ? `![${file.name || 'image'}](${result})` : '');
                                 };
                                 reader.onerror = () => resolve('');
@@ -2462,7 +3363,7 @@ export default function WriterPage() {
                           const insertText = `\n${valid.join('\n')}\n`;
                           const start = textarea.selectionStart ?? textarea.value.length;
                           const end = textarea.selectionEnd ?? textarea.value.length;
-                          textarea.setRangeText(insertText, start, end, 'end');
+                          textarea.setRangeText(compactImageTokens(insertText), start, end, 'end');
                           textarea.dispatchEvent(new Event('input', { bubbles: true }));
                         });
                       }}
@@ -2476,6 +3377,7 @@ export default function WriterPage() {
                       style={{
                         imeMode: 'active',
                         caretColor: 'currentColor',
+                        fontSize: `${(16 * editorZoomPercent) / 100}px`,
                       }}
                     />
 
@@ -2484,57 +3386,12 @@ export default function WriterPage() {
                       position={floatingToolbarPos}
                       selectedText={selectedSnippet}
                       onApplyFormat={handleApplyFormat}
-                      onAiFeedback={handleAiFeedbackFromSelection}
-                      onClose={() => {
+                                            onClose={() => {
                         floatingToolbarOpenRef.current = false;
                         setFloatingToolbarPos(null);
                       }}
                     />
 
-                    {/* Steno Live Hint & Comfort Status Bar */}
-                    <div className='flex flex-wrap items-center justify-between border-t border-black/10 pt-2.5 px-1 text-[11px] opacity-80 gap-2'>
-                      <div className='flex items-center gap-2'>
-                        <button
-                          type='button'
-                          onClick={() => {
-                            setRightPanelTab('steno');
-                            setRightPanelOpen(true);
-                            persistLayout({ rightPanelOpen: true, rightPanelTab: 'steno' });
-                          }}
-                          className='flex items-center gap-1.5 hover:text-primary transition-colors cursor-pointer'
-                          title='클릭하여 Plover 속기 도우미 패널 열기'
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              ploverRunning ? 'bg-emerald-500' : 'bg-zinc-400'
-                            }`}
-                          />
-                          <span className='font-bold'>Plover 속기 가이드:</span>
-                          {currentWordSteno ? (
-                            <span className='flex items-center gap-1 font-mono font-bold bg-primary/15 text-primary border border-primary/30 px-2 py-0.5 rounded'>
-                              ⚡ {currentWordSteno.translation} ➔ {currentWordSteno.chord}
-                            </span>
-                          ) : (
-                            <span className='opacity-60'>단어 입력 시 실시간 속기 코드 추천</span>
-                          )}
-                        </button>
-                      </div>
-
-                      <div className='flex items-center gap-2'>
-                        <span className='opacity-60'>손가락 관절 피로 완화</span>
-                        <button
-                          type='button'
-                          onClick={() => {
-                            setRightPanelTab('steno');
-                            setRightPanelOpen(true);
-                            persistLayout({ rightPanelOpen: true, rightPanelTab: 'steno' });
-                          }}
-                          className='btn btn-ghost btn-xs text-[11px] text-primary font-bold'
-                        >
-                          속기 패널 열기 ▶
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 </div>
               ) : (
@@ -2542,7 +3399,23 @@ export default function WriterPage() {
                 <article className='prose prose-neutral dark:prose-invert mx-auto w-full max-w-3xl flex-1 p-6 md:p-12 overflow-y-auto'>
                   <h1 className='text-3xl font-extrabold tracking-tight'>{documentTitle}</h1>
                   {deferredContent ? (
-                    <HighlightMarkdown content={deferredContent} />
+                    <HighlightMarkdown
+                      content={deferredContent}
+                      onOpenWikilink={(target) => {
+                        if (!workspace) return;
+                        const norm = target.trim().toLowerCase();
+                        const match = workspace.documents.find((d) => d.title.trim().toLowerCase() === norm);
+                        if (match) {
+                          installWorkspace(selectBookDocument(workspace, match.id));
+                          setViewMode('read');
+                        } else {
+                          const createdWs = createBookDocument(workspace, target.trim());
+                          const nextWs = updateBookDocument(createdWs, createdWs.activeId, { body: `# ${target.trim()}\n\n` });
+                          installWorkspace(nextWs);
+                          setViewMode('read');
+                        }
+                      }}
+                    />
                   ) : (
                     <p className='opacity-60'>아직 작성된 내용이 없습니다. 집필 탭으로 이동하여 글을 시작해 보세요.</p>
                   )}
@@ -2642,7 +3515,23 @@ export default function WriterPage() {
                       {documentTitle}
                     </h2>
                     {deferredContent ? (
-                      <HighlightMarkdown content={deferredContent} />
+                      <HighlightMarkdown
+                      content={deferredContent}
+                      onOpenWikilink={(target) => {
+                        if (!workspace) return;
+                        const norm = target.trim().toLowerCase();
+                        const match = workspace.documents.find((d) => d.title.trim().toLowerCase() === norm);
+                        if (match) {
+                          installWorkspace(selectBookDocument(workspace, match.id));
+                          setViewMode('read');
+                        } else {
+                          const createdWs = createBookDocument(workspace, target.trim());
+                          const nextWs = updateBookDocument(createdWs, createdWs.activeId, { body: `# ${target.trim()}\n\n` });
+                          installWorkspace(nextWs);
+                          setViewMode('read');
+                        }
+                      }}
+                    />
                     ) : (
                       <p className='text-xs opacity-50 italic'>
                         본문에 마크다운을 입력하면 이 패널에 실시간으로 서식이 반영되어 표시됩니다.
@@ -2655,24 +3544,9 @@ export default function WriterPage() {
                 <div className='flex-1 min-h-0 flex flex-col gap-4 overflow-y-auto py-3 pe-1'>
                   {/* Detailed Metric Cards */}
                   <div className='grid grid-cols-2 gap-2 text-xs'>
-                    <div className='rounded-xl border border-base-300/40 bg-base-100/50 p-3'>
-                      <div className='opacity-60'>단어 수 (Words)</div>
-                      <div className='mt-1 text-lg font-bold text-primary'>
-                        {wordCount.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className='rounded-xl border border-base-300/40 bg-base-100/50 p-3'>
-                      <div className='opacity-60'>글자 수 (공백 제외)</div>
-                      <div className='mt-1 text-lg font-bold text-primary'>
-                        {charCountNoSpaces.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className='rounded-xl border border-base-300/40 bg-base-100/50 p-3'>
-                      <div className='opacity-60'>글자 수 (공백 포함)</div>
-                      <div className='mt-1 text-sm font-semibold'>
-                        {charCountWithSpaces.toLocaleString()}
-                      </div>
-                    </div>
+
+
+
                     <div className='rounded-xl border border-base-300/40 bg-base-100/50 p-3'>
                       <div className='opacity-60'>예상 완독 시간</div>
                       <div className='mt-1 text-sm font-semibold'>
@@ -2710,11 +3584,11 @@ export default function WriterPage() {
                   charCountWithSpaces={charCountWithSpaces}
                   onInsertText={(text) => {
                     if (!activeDocument) return;
-                    const currentVal = bodyTextareaRef.current?.value ?? liveBodyRef.current;
+                    const currentVal = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
                     const nextVal =
                       currentVal + (currentVal.endsWith(' ') ? '' : ' ') + text;
                     if (bodyTextareaRef.current) {
-                      bodyTextareaRef.current.value = nextVal;
+                      bodyTextareaRef.current.value = compactImageTokens(nextVal);
                       bodyTextareaRef.current.focus();
                     }
                     liveBodyRef.current = nextVal;
@@ -2741,8 +3615,29 @@ export default function WriterPage() {
       <AppShareModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
+        documentId={activeDocument?.id}
         documentTitle={titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument?.title || '새 책')}
         documentBody={bodyTextareaRef.current?.value ?? liveBodyRef.current}
+        onSharedNoteJoined={({ shareCode, permission, title, markdown, owner }) => {
+          if (!workspace) return;
+          const existingActive = activeDocument && activeDocument.title === title && activeDocument.body === markdown;
+          if (existingActive) {
+            setSharedNoteSession({ shareCode, permission, owner, docId: activeDocument.id });
+            return;
+          }
+          const createdWs = createBookDocument(workspace, title);
+          const nextWs = updateBookDocument(createdWs, createdWs.activeId, { body: markdown });
+          installWorkspace(nextWs);
+          setSharedNoteSession({ shareCode, permission, owner, docId: nextWs.activeId });
+          setViewMode('read');
+        }}
+      />
+
+      <BlueCloudLoginModal
+        isOpen={isBlueCloudModalOpen}
+        onClose={() => setIsBlueCloudModalOpen(false)}
+        session={blueCloudSession}
+        onSessionChange={setBlueCloudSession}
       />
 
       {/* Google Drive Cloud Synchronization Modal */}
@@ -2762,6 +3657,156 @@ export default function WriterPage() {
       {/* Global Settings Dialog (Ctrl + ,) */}
       {settingsError && <p role='alert'>{settingsError}</p>}
       {isSettingsDialogOpen && settings.globalViewSettings && <SettingsDialog bookKey='' />}
+
+      {/* Night Star Pitch-Black Focus Mode */}
+      {isNightStarOpen && activeDocument && (
+        <NightStarEditor
+          title={titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title)}
+          body={compactImageTokens(liveBodyRef.current)}
+          onChangeBody={(nextMd) => {
+            const expanded = expandImageTokens(nextMd);
+            liveBodyRef.current = expanded;
+            setLiveBody(expanded);
+            if (bodyTextareaRef.current) {
+              bodyTextareaRef.current.value = compactImageTokens(expanded);
+            }
+            commitBodyChange(expanded);
+          }}
+          onExit={() => setIsNightStarOpen(false)}
+        />
+      )}
+
+      {/* + Hand Drawing Canvas Modal */}
+      <HandDrawingModal
+        isOpen={isHandDrawingOpen}
+        onClose={() => setIsHandDrawingOpen(false)}
+        onInsertDrawing={(markdownImage) => {
+          const textarea = bodyTextareaRef.current;
+          if (textarea) {
+            const start = textarea.selectionStart ?? textarea.value.length;
+            const end = textarea.selectionEnd ?? textarea.value.length;
+            textarea.setRangeText(compactImageTokens(markdownImage), start, end, 'end');
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            const cur = expandImageTokens(liveBodyRef.current || '');
+            const nextMd = cur + expandImageTokens(markdownImage);
+            liveBodyRef.current = nextMd;
+            setLiveBody(nextMd);
+            commitBodyChange(nextMd);
+          }
+        }}
+      />
+
+      {/* AI Tutor / Teacher & YouTube DB Drawer */}
+      <AiTutorDrawer
+        isOpen={isAiTutorOpen}
+        onClose={() => setIsAiTutorOpen(false)}
+        onExportAsBook={(bookTitle, markdown) => {
+          if (!workspace) return;
+          const createdWs = createBookDocument(workspace, bookTitle);
+          const nextWs = updateBookDocument(createdWs, createdWs.activeId, { body: markdown });
+          installWorkspace(nextWs);
+          setViewMode('book');
+        }}
+      />
+
+      {/* In-App Integrated Library (서재) Modal */}
+      {isInAppLibraryOpen && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+          <div className="w-full max-w-3xl max-h-[80vh] flex flex-col rounded-2xl border border-base-300 bg-base-100 p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold">📚 앱 내 통합 서재</h2>
+                <p className="text-xs opacity-60">외부 화면으로 이탈하지 않고 내가 작성한 글과 책을 바로 열어봅니다.</p>
+              </div>
+              <button type="button" className="btn btn-xs btn-ghost" onClick={() => setIsInAppLibraryOpen(false)}>
+                ✕ 닫기
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto pr-1">
+              {(workspace?.documents ?? []).map((doc) => (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => {
+                    if (!workspace) return;
+                    installWorkspace(selectBookDocument(workspace, doc.id));
+                    setIsInAppLibraryOpen(false);
+                    setViewMode('book');
+                  }}
+                  className={`rounded-xl border p-3 text-left transition-all cursor-pointer hover:border-primary ${
+                    doc.id === activeDocument?.id ? 'border-primary bg-primary/10' : 'border-base-300'
+                  }`}
+                >
+                  <div className="text-sm font-bold truncate">{doc.title || '제목 없는 글'}</div>
+                  <div className="mt-1 text-xs opacity-65 line-clamp-2">
+                    {(doc.body || '').replace(/\s+/g, ' ').slice(0, 110) || '빈 문서'}
+                  </div>
+                  <div className="mt-2 text-[10px] opacity-50">{(doc.body || '').length}자</div>
+                </button>
+              ))}
+              <WriterReaderBooksList
+                onOpenBook={(bookHash) => {
+                  setIsInAppLibraryOpen(false);
+                  navigateToReader(router, [bookHash]);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 10,000-Hour Skill Tree, Selah, Notion Filter, & Evolutionary Researchers */}
+      <GrowthSkillTreeDrawer
+        isOpen={isGrowthTreeOpen}
+        onClose={() => setIsGrowthTreeOpen(false)}
+        currentText={bodyTextareaRef.current?.value ?? liveBodyRef.current}
+        documents={(workspace?.documents ?? []).map((d) => ({
+          id: d.id,
+          title: d.title,
+          body: d.body,
+          updatedAt: d.updatedAt,
+        }))}
+        onJumpToDocument={(docId) => {
+          if (!workspace) return;
+          installWorkspace(selectBookDocument(workspace, docId));
+          setViewMode('read');
+        }}
+        onOpen3DForest={(skills) => {
+          setVillageSkills(skills);
+          setIsGrowthTreeOpen(false);
+          setIs3DForestOpen(true);
+        }}
+      />
+
+      {/* 3D Forest & Village Classroom Scene */}
+      <ForestVillage3DModal
+        isOpen={is3DForestOpen}
+        onClose={() => setIs3DForestOpen(false)}
+        skills={villageSkills}
+      />
+
+      {/* First-run Onboarding & AI Auto-Setup Guide */}
+      <AppOnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+        onOpenAiPanel={() => {
+          setRightPanelTab('chat');
+          setRightPanelOpen(true);
+          persistLayout({ rightPanelOpen: true, rightPanelTab: 'chat' });
+        }}
+      />
+
+      {/* Safe Publishing & Service Integration Studio */}
+      <PublishStudioModal
+        isOpen={publishStudioOpen}
+        onClose={() => setPublishStudioOpen(false)}
+        doc={{
+          id: activeDocument?.id || 'active',
+          title: titleInputRef.current?.value ?? (liveTitleRef.current || documentTitle || '무제'),
+          body: expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current ?? ''),
+        }}
+      />
 
       {/* Floating Auto-Update Badge (Bottom-Right, only visible when update is available) */}
       <UpdateFloatingBadge />
