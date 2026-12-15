@@ -154,6 +154,18 @@ jobs:
             artifacts/tauri-windows-x64/SHA256SUMS.txt
             artifacts/tauri-windows-x64/SBOM.spdx.json
             artifacts/tauri-windows-x64/release-provenance.json
+      - name: Build Microsoft Store MSIX candidate
+        shell: pwsh
+        run: |
+          $version = (Get-Content 'apps/ai-educational-book-unified/apps/readest-app/package.json' -Raw | ConvertFrom-Json).version
+          & ./scripts/Build-Msix-Windows.ps1 -Version "$version.0" -IdentityName 'vividwave.AIEducationalBook' -Publisher 'CN=A467370D-855D-4DDA-B0F3-E9BE16D2515C' -PublisherDisplayName 'vivid_wave'
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging failed.' }
+      - name: Upload Microsoft Store MSIX candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Educational-Book-microsoft-store-msix
+          path: artifacts/msix/*/*.msix
+          if-no-files-found: error
       - name: Exercise the update helper on an isolated Windows runner
         shell: pwsh
         timeout-minutes: 4
