@@ -1013,11 +1013,14 @@ export const SHARE_TOKEN_LENGTH = 22;
 export const SHARE_PRESIGN_TTL_SECONDS = 300;
 export const SHARE_CFI_MAX_LENGTH = 512;
 
-const LATEST_DOWNLOAD_BASE_URL = 'https://download.readest.com/releases';
+export const AIEB_GITHUB_REPO = 'delight0517/ai-educational-book';
+export const AIEB_RELEASES_BASE_URL = `https://github.com/${AIEB_GITHUB_REPO}/releases`;
+export const AIEB_RELEASES_API_URL = `https://api.github.com/repos/${AIEB_GITHUB_REPO}/releases`;
+export const AIEB_MACOS_UPDATER_FILE = `${AIEB_RELEASES_BASE_URL}/latest/download/aieb-macos-update.json`;
 
-export const READEST_UPDATER_FILE = `${LATEST_DOWNLOAD_BASE_URL}/latest.json`;
+export const READEST_UPDATER_FILE = AIEB_MACOS_UPDATER_FILE;
 
-export const READEST_CHANGELOG_FILE = `${LATEST_DOWNLOAD_BASE_URL}/release-notes.json`;
+export const READEST_CHANGELOG_FILE = `${AIEB_RELEASES_BASE_URL}/latest/download/aieb-release-notes.json`;
 
 export const READEST_NIGHTLY_UPDATER_FILE = 'https://download.readest.com/nightly/latest.json';
 

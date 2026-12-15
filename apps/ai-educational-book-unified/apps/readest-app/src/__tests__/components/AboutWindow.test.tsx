@@ -16,12 +16,16 @@ const {
   mockIsTauriAppPlatform,
   mockGetOSPlatform,
   mockInvoke,
+  mockCheckForAppUpdates,
+  mockAppService,
 } = vi.hoisted(() => ({
   mockWriteTextToClipboard: vi.fn(async () => true),
   mockDispatch: vi.fn(),
   mockIsTauriAppPlatform: vi.fn(() => false),
   mockGetOSPlatform: vi.fn(() => 'windows'),
   mockInvoke: vi.fn(),
+  mockCheckForAppUpdates: vi.fn(),
+  mockAppService: { hasUpdater: true },
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -30,7 +34,7 @@ vi.mock('@/hooks/useTranslation', () => ({
 }));
 
 vi.mock('@/context/EnvContext', () => ({
-  useEnv: () => ({ appService: { hasUpdater: true } }),
+  useEnv: () => ({ appService: mockAppService }),
 }));
 
 vi.mock('@/store/settingsStore', () => ({
@@ -38,7 +42,7 @@ vi.mock('@/store/settingsStore', () => ({
 }));
 
 vi.mock('@/helpers/updater', () => ({
-  checkForAppUpdates: vi.fn(),
+  checkForAppUpdates: (...args: unknown[]) => mockCheckForAppUpdates(...args),
   checkAppReleaseNotes: vi.fn(),
 }));
 
@@ -101,6 +105,8 @@ describe('AboutWindow version label', () => {
     mockDispatch.mockClear();
     mockIsTauriAppPlatform.mockReturnValue(false);
     mockGetOSPlatform.mockReturnValue('windows');
+    mockAppService.hasUpdater = true;
+    mockCheckForAppUpdates.mockReset();
     mockInvoke.mockReset();
     mockInvoke.mockResolvedValue(null);
   });
@@ -231,5 +237,59 @@ describe('AboutWindow version label', () => {
 
     expect(label.tagName).toBe('BUTTON');
     expect(label.getAttribute('title')).toBe('Copy');
+  });
+
+  it('checks the signed Tauri feed on macOS when hasUpdater is enabled', async () => {
+    mockIsTauriAppPlatform.mockReturnValue(true);
+    mockGetOSPlatform.mockReturnValue('macos');
+    mockAppService.hasUpdater = true;
+    mockCheckForAppUpdates.mockResolvedValue(true);
+    await openDialog();
+
+    fireEvent.click(screen.getByRole('button', { name: 'macOS 업데이트 확인' }));
+
+    await waitFor(() => {
+      expect(mockCheckForAppUpdates).toHaveBeenCalledWith(expect.any(Function), false);
+      expect(screen.getByRole('status').textContent).toContain('새 버전 업데이트 창을 열었습니다.');
+    });
+  });
+
+  it('shows unsigned DMG guidance and copies the macOS DMG link when hasUpdater is disabled', async () => {
+    mockIsTauriAppPlatform.mockReturnValue(true);
+    mockGetOSPlatform.mockReturnValue('macos');
+    mockAppService.hasUpdater = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [
+          {
+            draft: false,
+            prerelease: false,
+            tag_name: 'unified-0.2.22',
+            assets: [
+              {
+                name: 'AI-Educational-Book-Setup.exe',
+                browser_download_url: 'https://example.invalid/setup.exe',
+              },
+              {
+                name: 'AIEB-0.2.22-macos-universal-release.dmg',
+                browser_download_url: 'https://example.invalid/aieb.dmg',
+              },
+            ],
+          },
+        ],
+      })),
+    );
+    await openDialog();
+
+    expect(screen.queryByRole('button', { name: 'macOS 업데이트 확인' })).toBeNull();
+    expect(screen.getByText(/서명되지 않은 macOS 로컬·검토 빌드는 자동 업데이트가 비활성화/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'macOS 설치 링크 복사' }));
+
+    await waitFor(() =>
+      expect(mockWriteTextToClipboard).toHaveBeenCalledWith('https://example.invalid/aieb.dmg'),
+    );
   });
 });

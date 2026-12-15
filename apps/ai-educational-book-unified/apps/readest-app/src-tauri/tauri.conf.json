@@ -195,7 +195,9 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": [],
+      "endpoints": [
+        "https://github.com/delight0517/ai-educational-book/releases/latest/download/aieb-macos-update.json"
+      ],
       "pubkey": ""
     },
     "fs": {

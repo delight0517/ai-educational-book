@@ -340,11 +340,11 @@ describe('updater', () => {
       expect(stored).toBeLessThanOrEqual(after);
     });
 
-    test('nightly channel resolves and opens the updater window', async () => {
+    test('nightly channel resolves and opens the updater window on non-macOS desktop', async () => {
       const past = Date.now() - 86400 * 1000 - 1000;
       localStorage.setItem('lastAppUpdateCheck', past.toString());
-      mockOsType.mockReturnValue('macos');
-      mockOsArch.mockReturnValue('aarch64');
+      mockOsType.mockReturnValue('windows');
+      mockOsArch.mockReturnValue('x86_64');
       mockAppVersion = '0.11.4';
       mockTauriFetch.mockImplementation(async (url: string) =>
         url.includes('nightly')
@@ -352,14 +352,14 @@ describe('updater', () => {
               ok: true,
               json: async () => ({
                 version: '0.11.4-2026061406',
-                platforms: { 'darwin-aarch64': { url: 'u', signature: 's' } },
+                platforms: { 'windows-x86_64': { url: 'u', signature: 's' } },
               }),
             }
           : {
               ok: true,
               json: async () => ({
                 version: '0.11.4',
-                platforms: { 'darwin-aarch64': { url: 'u', signature: 's' } },
+                platforms: { 'windows-x86_64': { url: 'u', signature: 's' } },
               }),
             },
       );
@@ -370,6 +370,18 @@ describe('updater', () => {
       expect(result).toBe(true);
       expect(mockCheck).not.toHaveBeenCalled(); // isolated from Tauri check()
       expect(mockSetUpdaterWindowVisible).toHaveBeenCalled();
+    });
+
+    test('macOS ignores nightly channel and checks the signed Tauri feed', async () => {
+      mockOsType.mockReturnValue('macos');
+      mockOsArch.mockReturnValue('aarch64');
+      mockCheck.mockResolvedValue({ version: '0.2.22' });
+
+      const result = await checkForAppUpdates(dummyTranslate, false, 'nightly');
+
+      expect(result).toBe(true);
+      expect(mockCheck).toHaveBeenCalledTimes(1);
+      expect(mockTauriFetch).not.toHaveBeenCalled();
     });
   });
 
