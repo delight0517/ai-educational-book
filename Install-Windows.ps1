@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$CandidateExe = '',
     [switch]$CloseRunning,
     [switch]$SkipSmokeTest,

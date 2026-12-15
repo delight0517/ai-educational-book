@@ -212,3 +212,27 @@ export async function getPloverConfigInfo(): Promise<Record<string, unknown> | n
     return null;
   }
 }
+export interface ViaPresetSummary {
+  displayName: string;
+  fileName: string;
+  keyboardName: string;
+  vendorProductId: string;
+  filePath: string;
+  modifiedAt: number | null;
+}
+
+export async function getViaPresetFolder(): Promise<string | null> {
+  return invoke<string | null>('get_via_preset_folder');
+}
+
+export async function chooseViaPresetFolder(): Promise<string | null> {
+  return invoke<string | null>('choose_via_preset_folder');
+}
+
+export async function listViaPresets(): Promise<ViaPresetSummary[]> {
+  return invoke<ViaPresetSummary[]>('list_via_presets');
+}
+
+export async function importViaPreset(displayName: string): Promise<ViaPresetSummary | null> {
+  return invoke<ViaPresetSummary | null>('import_via_preset', { displayName });
+}

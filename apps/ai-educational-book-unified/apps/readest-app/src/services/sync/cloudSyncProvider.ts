@@ -20,7 +20,7 @@ export type CloudSyncProviderKind = 'readest' | FileSyncBackendKind;
 /** Settings slice key for a third-party backend kind. */
 export const settingsKeyForBackend = (
   kind: FileSyncBackendKind,
-): 'webdav' | 'googleDrive' | 's3' | 'onedrive' | 'icloud' =>
+): 'webdav' | 'googleDrive' | 's3' | 'onedrive' | 'icloud' | 'bluecloud' =>
   kind === 'gdrive' ? 'googleDrive' : kind;
 
 /** Human-readable provider name (product names — deliberately untranslated). */
@@ -35,7 +35,9 @@ export const cloudProviderDisplayName = (kind: CloudSyncProviderKind): string =>
           ? 'OneDrive'
           : kind === 'icloud'
             ? 'iCloud'
-            : 'Readest Cloud';
+            : kind === 'bluecloud'
+              ? 'BlueCloud'
+              : 'Readest Cloud';
 
 /**
  * The third-party backends the user has switched on, in a STABLE order that
@@ -50,6 +52,7 @@ export const getEnabledFileSyncBackends = (
   if (settings?.s3?.enabled) enabled.push('s3');
   if (settings?.onedrive?.enabled) enabled.push('onedrive');
   if (settings?.icloud?.enabled) enabled.push('icloud');
+  if (settings?.bluecloud?.enabled) enabled.push('bluecloud');
   return enabled;
 };
 
@@ -192,6 +195,12 @@ export const applySyncBooksAutoEnable = (settings: SystemSettings): boolean => {
       case 'icloud':
         if (settings.icloud && !settings.icloud.syncBooks) {
           settings.icloud = { ...settings.icloud, syncBooks: true };
+          changed = true;
+        }
+        break;
+      case 'bluecloud':
+        if (settings.bluecloud && !settings.bluecloud.syncBooks) {
+          settings.bluecloud = { ...settings.bluecloud, syncBooks: true };
           changed = true;
         }
         break;

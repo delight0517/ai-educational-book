@@ -8,12 +8,6 @@ extern crate objc;
 
 #[cfg(target_os = "windows")]
 mod windows;
-#[cfg(target_os = "windows")]
-mod desktop_controls;
-#[cfg(target_os = "windows")]
-mod windows_update_diagnostics;
-#[cfg(target_os = "windows")]
-mod windows_update_stage;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -28,6 +22,7 @@ use tauri_plugin_fs::FsExt;
 
 #[cfg(desktop)]
 use tauri::{Listener, Url};
+mod aieb_release_updater;
 mod backup_zip;
 #[cfg(target_os = "macos")]
 mod browser_cookies_macos;
@@ -64,6 +59,10 @@ mod parser_common;
 mod pdf_parser;
 #[cfg(desktop)]
 mod plover_steno;
+#[cfg(desktop)]
+mod via_presets;
+#[cfg(target_os = "windows")]
+mod aieb_sky_desktop;
 #[cfg(desktop)]
 mod publish_bridge;
 mod range_file;
@@ -442,8 +441,7 @@ fn compute_updater_disabled(
 
 #[cfg(desktop)]
 fn updater_disabled() -> bool {
-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok()
-        || (cfg!(target_os = "macos") && option_env!("AIEB_MACOS_SIGNED_UPDATE") != Some("1"));
+    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
     #[cfg(target_os = "linux")]
     {
         let is_flatpak =
@@ -468,285 +466,6 @@ fn updater_disabled() -> bool {
 #[tauri::command]
 fn is_updater_disabled() -> bool {
     updater_disabled()
-}
-
-#[cfg(target_os = "windows")]
-#[tauri::command]
-async fn aieb_install_release_update(
-    app: tauri::AppHandle,
-    download_url: String,
-    version: String,
-    tag_name: String,
-) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
-    const MIN_INSTALLER_BYTES: u64 = 80 * 1024 * 1024;
-
-    // The update controller can be mounted in more than one native window.
-    // Hold the lease through a successful handoff until this process exits.
-    static UPDATE_IN_PROGRESS: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-    use std::sync::atomic::Ordering;
-    struct UpdateLease;
-    impl Drop for UpdateLease {
-        fn drop(&mut self) {
-            UPDATE_IN_PROGRESS.store(false, Ordering::Release);
-        }
-    }
-    let target = semver::Version::parse(&version)
-        .map_err(|_| "업데이트 버전이 올바르지 않습니다.".to_string())?;
-    let installed = &app.package_info().version;
-    if !target.pre.is_empty() || &target <= installed {
-        return Err("현재 설치본보다 최신인 정식 릴리스만 적용할 수 있습니다.".to_string());
-    }
-    if UPDATE_IN_PROGRESS.swap(true, Ordering::AcqRel) {
-        return Err("이미 AIEB 업데이트가 진행 중입니다.".to_string());
-    }
-    let lease = UpdateLease;
-
-    let tag_version = tag_name
-        .strip_prefix("unified-")
-        .or_else(|| tag_name.strip_prefix('v'))
-        .ok_or_else(|| "공식 릴리스 태그 형식이 올바르지 않습니다.".to_string())?;
-    if tag_version != version
-        || tag_name.is_empty()
-        || !tag_name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '+'))
-    {
-        return Err("업데이트 버전이 공식 릴리스와 일치하지 않습니다.".to_string());
-    }
-
-    let release_base =
-        "https://github.com/delight0517/ai-educational-book/releases/download";
-    let expected_url = format!(
-        "{release_base}/{tag_name}/AI-Educational-Book-Setup.exe"
-    );
-    if download_url != expected_url {
-        return Err("공식 AIEB 설치 파일 주소가 아닙니다.".to_string());
-    }
-
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
-        .ok_or_else(|| "현재 Windows 사용자 설치 위치를 확인할 수 없습니다.".to_string())?;
-    let install_root = std::path::PathBuf::from(local_app_data).join("AI Educational Book");
-    let installed_exe = install_root.join("AiEducationalBook.exe");
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("실행 경로 확인 실패: {e}"))?
-        .canonicalize()
-        .map_err(|e| format!("현재 설치본 확인 실패: {e}"))?;
-    let canonical_exe = installed_exe
-        .canonicalize()
-        .map_err(|e| format!("정본 설치본을 찾지 못했습니다: {e}"))?;
-    if !current_exe
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&canonical_exe.to_string_lossy())
-    {
-        return Err(
-            "이 AIEB 사본은 정본 설치 위치에 있지 않습니다. 공식 설치 파일로 정본 설치를 먼저 복구해 주세요."
-                .to_string(),
-        );
-    }
-
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let stage_root = std::env::temp_dir().join(format!(
-        "AiebInAppUpdate-{}-{nonce}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&stage_root)
-        .map_err(|e| format!("업데이트 임시 공간을 만들지 못했습니다: {e}"))?;
-
-    let mut stage = "download-manifest";
-    let mut code = "network-error";
-    let mut http_status = None;
-    let mut os_code = None;
-    let result = async {
-        let client = reqwest::Client::builder()
-            .user_agent("AI-Educational-Book-Updater/1.0")
-            .timeout(std::time::Duration::from_secs(10 * 60))
-            .build()
-            .map_err(|e| format!("HTTP 클라이언트 오류: {e}"))?;
-
-        let checksum_url = format!("{release_base}/{tag_name}/SHA256SUMS.txt");
-        let checksum_response = client
-            .get(&checksum_url)
-            .send()
-            .await
-            .map_err(|e| format!("공식 체크섬을 가져오지 못했습니다: {e}"))?;
-        if !checksum_response.status().is_success() {
-            code = "http-error";
-            http_status = Some(checksum_response.status().as_u16());
-            return Err(format!(
-                "공식 체크섬 요청이 실패했습니다: HTTP {}",
-                checksum_response.status()
-            ));
-        }
-        code = "invalid-size";
-        if checksum_response
-            .content_length()
-            .is_some_and(|size| size > 64 * 1024)
-        {
-            return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
-        }
-        code = "network-error";
-        let checksum_bytes = checksum_response
-            .bytes()
-            .await
-            .map_err(|e| format!("공식 체크섬을 읽지 못했습니다: {e}"))?;
-        code = "invalid-size";
-        if checksum_bytes.len() > 64 * 1024 {
-            return Err("체크섬 파일 크기가 허용 범위를 초과했습니다.".to_string());
-        }
-        code = "invalid-manifest";
-        let checksum_text = String::from_utf8_lossy(&checksum_bytes);
-        let expected_hash = checksum_text
-            .lines()
-            .find_map(|line| {
-                let mut columns = line.split_whitespace();
-                let hash = columns.next()?;
-                let name = columns.next()?.trim_start_matches('*');
-                (name.eq_ignore_ascii_case("AI-Educational-Book-Setup.exe")
-                    && hash.len() == 64
-                    && hash.chars().all(|ch| ch.is_ascii_hexdigit()))
-                .then(|| hash.to_ascii_lowercase())
-            })
-            .ok_or_else(|| "공식 체크섬에 설치 파일 항목이 없습니다.".to_string())?;
-
-        stage = "download-installer";
-        code = "network-error";
-        let mut response = client
-            .get(&download_url)
-            .send()
-            .await
-            .map_err(|e| format!("설치 파일 다운로드 실패: {e}"))?;
-        if !response.status().is_success() {
-            code = "http-error";
-            http_status = Some(response.status().as_u16());
-            return Err(format!("설치 파일 서버 응답 오류: HTTP {}", response.status()));
-        }
-        code = "invalid-size";
-        if response
-            .content_length()
-            .is_some_and(|size| size > MAX_INSTALLER_BYTES)
-        {
-            return Err("설치 파일이 허용된 최대 크기를 초과했습니다.".to_string());
-        }
-
-        let installer_path = stage_root.join("AI-Educational-Book-Setup.exe");
-        stage = "stage-installer";
-        code = "storage-error";
-        let mut installer = windows_update_stage::WindowsUpdateStage::new(&installer_path)
-            .map_err(|e| {
-                os_code = e.raw_os_error();
-                format!("임시 설치 파일 생성 실패: {e}")
-            })?;
-        let mut downloaded = 0u64;
-        loop {
-            stage = "download-installer";
-            code = "network-error";
-            let Some(chunk) = response.chunk().await
-                .map_err(|e| format!("설치 파일 다운로드 실패: {e}"))? else { break; };
-            downloaded += chunk.len() as u64;
-            if downloaded > MAX_INSTALLER_BYTES {
-                code = "invalid-size";
-                return Err("설치 파일이 허용된 최대 크기를 초과했습니다.".to_string());
-            }
-            stage = "stage-installer";
-            code = "storage-error";
-            installer.write(&chunk).map_err(|e| {
-                os_code = e.raw_os_error();
-                format!("임시 설치 파일 저장 실패: {e}")
-            })?;
-        }
-        if downloaded < MIN_INSTALLER_BYTES {
-            code = "invalid-size";
-            return Err("다운로드한 설치 파일의 크기가 올바르지 않습니다.".to_string());
-        }
-        stage = "stage-installer";
-        code = "storage-error";
-        let actual_hash = installer.finish().map_err(|e| {
-            os_code = e.raw_os_error();
-            format!("임시 설치 파일 기록 확인 실패: {e}")
-        })?;
-        stage = "verify-installer";
-        code = "checksum-mismatch";
-        if actual_hash != expected_hash {
-            return Err("설치 파일 체크섬이 공식 릴리스와 일치하지 않습니다.".to_string());
-        }
-
-        stage = "launch-helper";
-        code = "process-start-failed";
-        let parent_pid = std::process::id().to_string();
-        let mut helper = std::process::Command::new(&installer_path);
-        helper
-            .args(["--app-update", "--parent-pid", &parent_pid, "--version", &version])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| {
-                os_code = e.raw_os_error();
-                format!("내부 설치 작업을 시작하지 못했습니다: {e}")
-            })?;
-
-        Ok::<(), String>(())
-    }
-    .await;
-
-    if let Err(error) = result {
-        windows_update_diagnostics::record(
-            stage, code, &installed.to_string(), &version, os_code, http_status,
-        );
-        windows_update_diagnostics::drain_in_background();
-        let _ = std::fs::remove_dir_all(&stage_root);
-        return Err(error);
-    }
-
-    std::mem::forget(lease);
-    let app_to_exit = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(350));
-        app_to_exit.exit(0);
-    });
-
-    Ok(format!(
-        "공식 v{version} 설치 파일을 검증했습니다. AIEB가 안전하게 종료된 뒤 내부 업데이트를 적용하고 다시 엽니다."
-    ))
-}
-
-#[cfg(target_os = "windows")]
-#[tauri::command]
-fn aieb_update_diagnostics_enabled() -> bool {
-    windows_update_diagnostics::enabled()
-}
-
-#[cfg(target_os = "windows")]
-#[tauri::command]
-fn aieb_set_update_diagnostics_enabled(enabled: bool) -> Result<(), String> {
-    windows_update_diagnostics::set_enabled(enabled)?;
-    if enabled {
-        windows_update_diagnostics::drain_in_background();
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-#[tauri::command]
-fn aieb_report_update_check_failure(
-    app: tauri::AppHandle, code: String, http_status: Option<u16>,
-) {
-    let code = match code.as_str() {
-        "http-error" => "http-error",
-        "invalid-manifest" => "invalid-manifest",
-        _ => "network-error",
-    };
-    windows_update_diagnostics::record(
-        "release-check", code, &app.package_info().version.to_string(), "unknown", None, http_status,
-    );
-    windows_update_diagnostics::drain_in_background();
 }
 
 // Record the WebView engine/version so Sentry events can be correlated with
@@ -968,17 +687,11 @@ pub fn run() {
             #[cfg(desktop)]
             is_updater_disabled,
             #[cfg(target_os = "windows")]
-            aieb_install_release_update,
+            aieb_release_updater::aieb_install_release_update,
             #[cfg(target_os = "windows")]
-            aieb_update_diagnostics_enabled,
+            aieb_release_updater::aieb_cancel_release_update,
             #[cfg(target_os = "windows")]
-            aieb_set_update_diagnostics_enabled,
-            #[cfg(target_os = "windows")]
-            aieb_report_update_check_failure,
-            #[cfg(target_os = "windows")]
-            desktop_controls::get_windows_desktop_settings,
-            #[cfg(target_os = "windows")]
-            desktop_controls::set_windows_desktop_settings,
+            aieb_release_updater::aieb_rollback_release_update,
             allow_paths_in_scopes,
             cover_thumbnail::optimize_cover_thumbnails,
             #[cfg(target_os = "windows")]
@@ -1021,9 +734,16 @@ pub fn run() {
             #[cfg(desktop)]
             publish_bridge::get_3f_browser_status,
             #[cfg(desktop)]
+            publish_bridge::probe_3f_browser_connection,
+            #[cfg(desktop)]
+            publish_bridge::probe_secom_publish_contract,
+            #[cfg(desktop)]
+            publish_bridge::handoff_post_to_secom,
+            #[cfg(desktop)]
             publish_bridge::search_google_images,
             #[cfg(desktop)]
             publish_bridge::ai_router_proxy,
+            publish_bridge::ai_cli_fallback_chat,
             #[cfg(desktop)]
             publish_bridge::get_ai_setup_status,
             #[cfg(desktop)]
@@ -1062,6 +782,7 @@ pub fn run() {
             collab_book::collab_paginate_book,
             collab_book::collab_export_markdown,
             collab_book::collab_sync_bluecloud,
+            collab_book::aieb_append_developer_todo,
             collab_book::collab_create_shared_note_invite,
             collab_book::collab_join_shared_note,
             collab_book::collab_sync_shared_note,
@@ -1120,6 +841,16 @@ pub fn run() {
             plover_steno::get_plover_config_info,
             #[cfg(desktop)]
             plover_steno::lookup_steno_chords,
+            #[cfg(desktop)]
+            via_presets::get_via_preset_folder,
+            #[cfg(desktop)]
+            via_presets::choose_via_preset_folder,
+            #[cfg(desktop)]
+            via_presets::list_via_presets,
+            #[cfg(desktop)]
+            via_presets::import_via_preset,
+            #[cfg(target_os = "windows")]
+            aieb_sky_desktop::aieb_sky_set_wallpaper,
             nightly_update::verify_update_signature,
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             nightly_update::install_nightly_update,
@@ -1176,13 +907,6 @@ pub fn run() {
             .dbus_id(SINGLE_INSTANCE_DBUS_ID.to_owned())
             .build(),
     );
-
-    #[cfg(target_os = "macos")]
-    let builder = if option_env!("AIEB_MACOS_SIGNED_UPDATE") == Some("1") {
-        builder.plugin(tauri_plugin_updater::Builder::new().build())
-    } else {
-        builder
-    };
 
     let builder = builder.plugin(tauri_plugin_deep_link::init());
 
@@ -1568,12 +1292,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos::menu::setup_macos_menu(app.handle())?;
 
-            #[cfg(target_os = "windows")]
-            {
-                desktop_controls::start();
-                windows_update_diagnostics::drain_in_background();
-            }
-
             app.handle().emit("window-ready", ()).unwrap();
 
             Ok(())
@@ -1583,10 +1301,6 @@ pub fn run() {
         .run(
             #[allow(unused_variables)]
             |app_handle, event| {
-                #[cfg(target_os = "windows")]
-                if matches!(event, tauri::RunEvent::Exit) {
-                    desktop_controls::stop();
-                }
                 #[cfg(target_os = "macos")]
                 match event {
                     tauri::RunEvent::Opened { urls } => {
@@ -1700,3 +1414,4 @@ mod tests {
         assert!(!compute_updater_disabled(false, false, false, false));
     }
 }
+

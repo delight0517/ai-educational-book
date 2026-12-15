@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { AiSparkleIcon } from '@/components/icons/CustomWriterIcons';
 
 export type FormatType =
   | 'bold'
@@ -19,7 +18,10 @@ export type FormatType =
   | 'quote'
   | 'code'
   | 'bullet'
-  | 'number';
+  | 'number'
+  | 'align-left'
+  | 'align-center'
+  | 'align-right';
 
 export interface FloatingToolbarPosition {
   top: number;
@@ -30,7 +32,6 @@ interface NotionFloatingToolbarProps {
   position: FloatingToolbarPosition | null;
   selectedText: string;
   onApplyFormat: (format: FormatType) => void;
-  onAiFeedback: (text: string) => void;
   onClose: () => void;
 }
 
@@ -46,7 +47,6 @@ export default function NotionFloatingToolbar({
   position,
   selectedText,
   onApplyFormat,
-  onAiFeedback,
   onClose,
 }: NotionFloatingToolbarProps) {
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -211,15 +211,7 @@ export default function NotionFloatingToolbar({
       <div className="h-4 w-px bg-base-300 mx-0.5" />
 
       {/* AI Assistant Feedback Button - Clean Blue & White */}
-      <button
-        type="button"
-        className="btn btn-xs gap-1.5 px-2.5 font-semibold rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white border border-[#38bdf8]/40 shadow-sm shadow-sky-500/20 active:scale-95 transition-all"
-        onClick={() => onAiFeedback(selectedText)}
-        title="선택한 문장 AI 실시간 피드백 및 다듬기 요청"
-      >
-        <AiSparkleIcon size={12} color="#ffffff" className="animate-pulse" />
-        <span className="text-[11px]">AI 피드백</span>
-      </button>
+      
 
       {/* Close button */}
       <button

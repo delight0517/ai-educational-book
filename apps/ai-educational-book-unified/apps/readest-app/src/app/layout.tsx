@@ -3,9 +3,9 @@ import type { Metadata, Viewport } from 'next';
 import Script from 'next/script';
 import { ViewTransitions } from '@/components/ViewTransitions';
 import { EnvProvider } from '@/context/EnvContext';
-import UpdateFloatingBadge from '@/components/update/UpdateFloatingBadge';
 import Providers from '@/components/Providers';
 import BookCreationShortcut from './BookCreationShortcut';
+import ThoughtNavigator from '@/components/writer/ThoughtNavigator';
 
 import '../styles/globals.css';
 
@@ -151,7 +151,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <EnvProvider>
             <Providers>
               <BookCreationShortcut />
-              <UpdateFloatingBadge />
+              <ThoughtNavigator />
               {children}
             </Providers>
           </EnvProvider>

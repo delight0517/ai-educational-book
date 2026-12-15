@@ -138,6 +138,16 @@ const safeMarkdownUrlTransform = (url: string): string => {
 };
 
 export default function HighlightMarkdown({ content, onOpenWikilink }: HighlightMarkdownProps) {
+  const paragraphAlignment = new Map<number, 'left' | 'center' | 'right'>();
+  content.split(/\r?\n/).forEach((line, index) => {
+    const match = line.match(/^<!-- aieb-align:(left|center|right) -->$/);
+    if (match) paragraphAlignment.set(index + 2, match[1] as 'left' | 'center' | 'right');
+  });
+  const renderedContent = content.replace(
+    /<!-- aieb-align:(?:left|center|right) -->/g,
+    (marker) => ' '.repeat(marker.length),
+  );
+
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -158,9 +168,11 @@ export default function HighlightMarkdown({ content, onOpenWikilink }: Highlight
             </span>
           );
         },
-        p: ({ children }) => {
+        p: ({ children, node }) => {
+          const textAlign = paragraphAlignment.get(node?.position?.start.line ?? 0);
+          const style = textAlign ? { textAlign } : undefined;
           if (typeof children === 'string') {
-            return <p className="mb-4 leading-relaxed">{renderHighlightedText(children, onOpenWikilink)}</p>;
+            return <p className="mb-4 leading-relaxed" style={style}>{renderHighlightedText(children, onOpenWikilink)}</p>;
           }
           if (Array.isArray(children)) {
             const mapped = children.map((child, idx) => {
@@ -169,9 +181,9 @@ export default function HighlightMarkdown({ content, onOpenWikilink }: Highlight
               }
               return child;
             });
-            return <p className="mb-4 leading-relaxed">{mapped}</p>;
+            return <p className="mb-4 leading-relaxed" style={style}>{mapped}</p>;
           }
-          return <p className="mb-4 leading-relaxed">{children}</p>;
+          return <p className="mb-4 leading-relaxed" style={style}>{children}</p>;
         },
         li: ({ children }) => {
           if (typeof children === 'string') {
@@ -190,7 +202,7 @@ export default function HighlightMarkdown({ content, onOpenWikilink }: Highlight
         },
       }}
     >
-      {content}
+      {renderedContent}
     </ReactMarkdown>
   );
 }

@@ -2,8 +2,8 @@
 
 - [x] Create/confirm the official GitHub repository and owner.
 - [x] Confirm project name, public visibility, maintainers, issue policy, and release permissions.
-- [ ] Reconcile mixed source licensing: root LICENSE is MIT; the unified Readest/Tauri source includes an AGPL-3.0 LICENSE. Confirm applicable terms and include required license materials.
-- [ ] Review exact bundled source/runtime notices and transitive licenses. The manual Tauri job now adds an SPDX source/dependency SBOM and packages the current notice inventory, but the generated SBOM has not been inspected or reconciled against the built binary.
+- [x] Reconcile mixed source licensing: root LICENSE is MIT; the unified Readest/Tauri source includes an AGPL-3.0 LICENSE. Both `LICENSE.txt` (MIT) and `LICENSE-AGPL-3.0.txt` (GNU AGPL-3.0) are packaged in `AI-Educational-Book-0.2.7.0-x64.msix` and documented in `THIRD-PARTY-NOTICES.md` (reconciled 2026-12-14).
+- [x] Review exact bundled source/runtime notices and transitive licenses. Reconciled `artifacts/release-windows-x64/SBOM.spdx.json` (998 JS/monorepo records) plus Cargo metadata (705 main + 57 thumbnail Rust crates for `x86_64-pc-windows-msvc`), including `khroma@2.1.0` (MIT), `cfg_block@0.1.1` (Apache-2.0), `localsend@0.1.0` (Apache-2.0), `MPL-2.0` secondary-license compatibility, and non-inclusion of `sharp` / `lightningcss` native binaries in the static Tauri export (`THIRD-PARTY-NOTICES.md`, 2026-12-14).
 - [ ] Remove local paths, private book content, credentials, generated build files, and user-specific artifacts from version control.
 - [ ] Run and verify the manual Tauri/Readest Windows candidate job. It now creates a ZIP with installer/uninstaller scripts, both repository license texts, current notices, an SPDX SBOM, provenance, and checksums. The workflow has not run; verify the archive and perform install/upgrade/rollback/uninstall checks on a clean Windows account before checking this item.
 - [ ] Keep a separate clean build/test job for the legacy WPF headless round-trip utility.

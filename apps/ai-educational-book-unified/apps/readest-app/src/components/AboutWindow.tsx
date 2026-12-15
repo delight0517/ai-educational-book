@@ -5,14 +5,12 @@ import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { isTauriAppPlatform } from '@/services/environment';
 import { getOSPlatform } from '@/utils/misc';
-import { AutoUpdatePreference } from '@/components/update/UpdateFloatingBadge';
-import UpdateDiagnosticsPreference from '@/components/update/UpdateDiagnosticsPreference';
+import UpdateFloatingBadge from '@/components/update/UpdateFloatingBadge';
 import { parseWebViewInfo } from '@/utils/ua';
 import { getAppVersion } from '@/utils/version';
 import { writeTextToClipboard } from '@/utils/clipboard';
 import { eventDispatcher } from '@/utils/event';
 import Dialog from './Dialog';
-import WindowsDesktopControls from './WindowsDesktopControls';
 import Link from './Link';
 
 export const setAboutDialogVisible = (visible: boolean) => {
@@ -170,6 +168,7 @@ export const AboutWindow = () => {
 
   return (
     <>
+      <UpdateFloatingBadge />
       <Dialog
         id='about_window'
         isOpen={isOpen}
@@ -215,9 +214,6 @@ export const AboutWindow = () => {
                     앱 내부에서 업데이트 확인 및 설치
                   </button>
                 )}
-                {isWindowsTauri && <AutoUpdatePreference />}
-                {isWindowsTauri && <UpdateDiagnosticsPreference />}
-                {isWindowsTauri && <WindowsDesktopControls />}
                 {updateStatus && (
                   <p className='text-neutral-content max-w-72 text-xs' role='status'>
                     {updateStatus}

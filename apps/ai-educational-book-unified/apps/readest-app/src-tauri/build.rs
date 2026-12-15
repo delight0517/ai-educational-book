@@ -7,6 +7,21 @@ use std::{
 fn main() {
     println!("cargo:rerun-if-changed=../extensions/windows-thumbnail/src");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows"
+        && env::var("PROFILE").as_deref() == Ok("release")
+        && env::var_os("AIEB_TAURI_RELEASE_GUARD").is_none()
+        && env::var_os("TAURI_CONFIG").is_none()
+    {
+        panic!(
+            "RELEASE BUILD ABORTED: Bare 'cargo build --release' omits embedded frontend assets (../out). Run Build-And-Install-Windows.ps1 or 'node scripts/tauri.mjs build --no-bundle' instead."
+        );
+    }
+    if target_os == "windows"
+        && env::var("PROFILE").as_deref() == Ok("release")
+        && !Path::new("../out/index.html").exists()
+    {
+        panic!("RELEASE BUILD ABORTED: ../out/index.html is missing. Run 'npm run build' first.");
+    }
     if target_os == "windows" {
         build_windows_thumbnail();
     }
@@ -42,12 +57,6 @@ fn main() {
             "set_webview_info",
             "get_webview_version",
             "is_updater_disabled",
-            "aieb_install_release_update",
-            "aieb_update_diagnostics_enabled",
-            "aieb_set_update_diagnostics_enabled",
-            "aieb_report_update_check_failure",
-            "get_windows_desktop_settings",
-            "set_windows_desktop_settings",
             "allow_paths_in_scopes",
             "optimize_cover_thumbnails",
             "get_explorer_thumbnails_enabled",
@@ -72,12 +81,20 @@ fn main() {
             "clear_book_presence",
             "clip_url",
             "open_web_browser",
+            "get_only_chat_endpoint",
+            "publish_to_brunch_via_3f",
+            "open_url_in_3f",
+            "get_3f_browser_status",
             "fetch_web_browser_resource",
             "get_media_proxy_base",
             "get_media_file_url",
             "set_web_browser_status",
             "extract_web_browser_archive",
             "spawn_fresh_browser",
+            "is_plover_running",
+            "launch_plover",
+            "get_plover_config_info",
+            "lookup_steno_chords",
             "verify_update_signature",
             "install_nightly_update",
             "localsend_start",

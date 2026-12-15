@@ -51,7 +51,7 @@ vi.mock('@/services/environment', () => ({
 }));
 
 vi.mock('@/utils/misc', () => ({ getOSPlatform: () => mockGetOSPlatform() }));
-vi.mock('@/components/update/UpdateFloatingBadge', () => ({ AutoUpdatePreference: () => null }));
+vi.mock('@/components/update/UpdateFloatingBadge', () => ({ default: () => null }));
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),

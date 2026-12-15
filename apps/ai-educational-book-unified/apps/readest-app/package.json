@@ -1,6 +1,6 @@
 {
   "name": "@readest/readest-app",
-  "version": "0.2.21",
+  "version": "0.2.25",
   "private": true,
   "type": "module",
   "scripts": {

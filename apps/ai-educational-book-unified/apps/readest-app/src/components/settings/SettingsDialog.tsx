@@ -5,7 +5,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useCommandPalette } from '@/components/command-palette';
-import { RiFontSize, RiShareLine } from 'react-icons/ri';
+import { RiFontSize, RiShareLine, RiSunLine } from 'react-icons/ri';
 import { RiDashboardLine, RiTranslate } from 'react-icons/ri';
 import { VscSymbolColor } from 'react-icons/vsc';
 import { PiDotsThreeVerticalBold, PiRobot, PiSpeakerHigh } from 'react-icons/pi';
@@ -33,6 +33,7 @@ import LangPanel from './LangPanel';
 import MiscPanel from './MiscPanel';
 import AIPanel from './AIPanel';
 import TTSPanel from './TTSPanel';
+import SkyDesktopPanel from './SkyDesktopPanel';
 
 export type SettingsPanelType =
   | 'Font'
@@ -43,7 +44,8 @@ export type SettingsPanelType =
   | 'Language'
   | 'AI'
   | 'Integrations'
-  | 'Custom';
+  | 'Custom'
+  | 'SkyDesktop';
 export type SettingsPanelPanelProp = {
   bookKey: string;
   onRegisterReset: (resetFn: () => void) => void;
@@ -104,6 +106,11 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
       tab: 'Theme',
       icon: VscSymbolColor,
       label: _('Theme'),
+    },
+    {
+      tab: 'SkyDesktop',
+      icon: RiSunLine,
+      label: '하늘 바탕화면',
     },
     {
       tab: 'Control',
@@ -307,6 +314,7 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
     AI: null,
     Integrations: null,
     Custom: null,
+    SkyDesktop: null,
   });
 
   const registerResetFunction = (panel: SettingsPanelType, resetFn: () => void) => {
@@ -341,6 +349,8 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
         ai: 'AI',
         integrations: 'Integrations',
         custom: 'Custom',
+        sky: 'SkyDesktop',
+        skydesktop: 'SkyDesktop',
       };
       const panelKey = parts[1]?.toLowerCase();
       const targetPanel = panelMap[panelKey || ''];
@@ -577,6 +587,7 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
             onRegisterReset={(fn) => registerResetFunction('Layout', fn)}
           />
         )}
+        {activePanel === 'SkyDesktop' && <SkyDesktopPanel />}
         {activePanel === 'Theme' && (
           <ThemePanel
             bookKey={bookKey}
@@ -612,3 +623,5 @@ const SettingsDialog: React.FC<{ bookKey: string }> = ({ bookKey }) => {
 };
 
 export default SettingsDialog;
+
+

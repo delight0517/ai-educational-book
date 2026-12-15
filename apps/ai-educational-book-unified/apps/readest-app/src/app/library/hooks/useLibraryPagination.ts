@@ -9,6 +9,7 @@ export function useLibraryPagination(scroller: HTMLElement | null, enabled: bool
   const { appService } = useEnv();
   const hardware = useSettingsStore((s) => s.settings.hardwarePageTurner);
   const volumeKeys = useSettingsStore((s) => !!s.settings.globalViewSettings?.volumeKeysToFlip);
+  const isEink = useSettingsStore((s) => !!s.settings.globalViewSettings?.isEink);
 
   const turnPage = useCallback(
     (direction: number) => {
@@ -40,9 +41,9 @@ export function useLibraryPagination(scroller: HTMLElement | null, enabled: bool
         target && (direction > 0 ? target.top > top + 1 : target.top < top - 1)
           ? target.top
           : top + direction * height;
-      scroller.scrollTo({ top: Math.max(0, next), behavior: 'instant' });
+      scroller.scrollTo({ top: Math.max(0, next), behavior: isEink ? 'instant' : 'smooth' });
     },
-    [scroller],
+    [scroller, isEink],
   );
 
   useEffect(() => {

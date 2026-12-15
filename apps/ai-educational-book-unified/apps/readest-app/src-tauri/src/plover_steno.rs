@@ -75,18 +75,19 @@ pub async fn launch_plover() -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]
         {
-            if let Some(local_data) = std::env::var_os("LOCALAPPDATA") {
-                let dir = PathBuf::from(local_data).join("Programs").join("Plover-Steno");
-                let exe = dir.join("plover.exe");
-                if exe.is_file() && Command::new(&exe).current_dir(&dir).spawn().is_ok() {
+            let exe_path = r"C:\Users\delig\AppData\Local\Programs\Plover-Steno\plover.exe";
+            let dir_path = r"C:\Users\delig\AppData\Local\Programs\Plover-Steno";
+            if std::path::Path::new(exe_path).exists() {
+                let res = Command::new(exe_path).current_dir(dir_path).spawn();
+                if res.is_ok() {
                     return Ok(true);
                 }
             }
-            if let Some(profile) = std::env::var_os("USERPROFILE") {
-                let shortcut = PathBuf::from(profile).join("Desktop").join("Plover Steno.lnk");
-                if shortcut.is_file() && Command::new("explorer.exe").arg(&shortcut).spawn().is_ok() {
-                    return Ok(true);
-                }
+            // Fallback: Desktop shortcut
+            let shortcut_path = r"C:\Users\delig\Desktop\Plover Steno.lnk";
+            if std::path::Path::new(shortcut_path).exists() {
+                let _ = Command::new("explorer.exe").arg(shortcut_path).spawn();
+                return Ok(true);
             }
         }
         #[cfg(target_os = "macos")]
