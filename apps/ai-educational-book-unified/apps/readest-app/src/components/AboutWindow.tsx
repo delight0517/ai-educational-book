@@ -7,6 +7,7 @@ import { isTauriAppPlatform } from '@/services/environment';
 import { getOSPlatform } from '@/utils/misc';
 import { AutoUpdatePreference } from '@/components/update/UpdateFloatingBadge';
 import UpdateDiagnosticsPreference from '@/components/update/UpdateDiagnosticsPreference';
+import { checkForAppUpdates } from '@/helpers/updater';
 import { parseWebViewInfo } from '@/utils/ua';
 import { getAppVersion } from '@/utils/version';
 import { writeTextToClipboard } from '@/utils/clipboard';
@@ -40,7 +41,9 @@ export const AboutWindow = () => {
   const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [isUpdateBusy, setIsUpdateBusy] = useState(false);
-  const isWindowsTauri = isTauriAppPlatform() && getOSPlatform() === 'windows';
+  const osPlatform = getOSPlatform();
+  const isWindowsTauri = isTauriAppPlatform() && osPlatform === 'windows';
+  const isMacOSTauri = isTauriAppPlatform() && osPlatform === 'macos';
 
   useEffect(() => {
     setBrowserInfo(parseWebViewInfo(appService));
@@ -104,6 +107,23 @@ export const AboutWindow = () => {
   };
 
   const handleCheckForUpdates = async () => {
+    if (isMacOSTauri) {
+      if (!appService?.hasUpdater) return;
+      setIsUpdateBusy(true);
+      setUpdateStatus('macOS 업데이트를 확인하고 있습니다…');
+      try {
+        const hasUpdate = await checkForAppUpdates(_, false);
+        setIsUpdateBusy(false);
+        setUpdateStatus(
+          hasUpdate ? '새 버전 업데이트 창을 열었습니다.' : '현재 최신 버전입니다.',
+        );
+      } catch {
+        setIsUpdateBusy(false);
+        setUpdateStatus('업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.');
+      }
+      return;
+    }
+
     setIsUpdateBusy(true);
     setUpdateStatus('업데이트를 확인하고 있습니다…');
     try {
@@ -129,7 +149,7 @@ export const AboutWindow = () => {
     }
   };
 
-  const handleShareWindowsApp = async () => {
+  const handleShareInstaller = async () => {
     setShareStatus('checking');
     try {
       const response = await fetch(UNIFIED_RELEASES_API, {
@@ -146,7 +166,11 @@ export const AboutWindow = () => {
       const release = releases.find(
         (item) => !item.draft && !item.prerelease && item.tag_name.startsWith('unified-'),
       );
-      const packageAsset = release?.assets.find((asset) => asset.name === WINDOWS_PACKAGE_NAME);
+      const packageAsset = release?.assets.find((asset) =>
+        isMacOSTauri
+          ? asset.name.toLowerCase().endsWith('.dmg')
+          : asset.name === WINDOWS_PACKAGE_NAME,
+      );
       if (!packageAsset) {
         setShareStatus('unavailable');
         return;
@@ -157,7 +181,9 @@ export const AboutWindow = () => {
       if (copied) {
         eventDispatcher.dispatch('toast', {
           type: 'info',
-          message: 'Windows 설치 링크를 복사했어요.',
+          message: isMacOSTauri
+            ? 'macOS 설치 링크를 복사했어요.'
+            : 'Windows 설치 링크를 복사했어요.',
           className: 'whitespace-nowrap',
           timeout: 3000,
         });
@@ -202,8 +228,11 @@ export const AboutWindow = () => {
               </div>
               <div className='my-1 flex min-h-5 flex-col items-center gap-2'>
                 <p className='text-neutral-content text-xs'>
-                  Windows 업데이트는 이 앱 안에서 확인하고 설치할 수 있습니다. 설치 링크는 다른
-                  기기에 공유할 때만 사용하세요.
+                  {isMacOSTauri
+                    ? appService?.hasUpdater
+                      ? 'macOS 서명 빌드에서는 공식 릴리스 피드로 업데이트를 확인하고 설치할 수 있습니다.'
+                      : '서명되지 않은 macOS 로컬·검토 빌드는 자동 업데이트가 비활성화되어 있습니다. 최신 DMG에서 install-mac.sh 또는 응용 프로그램 폴더로 업데이트하세요.'
+                    : 'Windows 업데이트는 이 앱 안에서 확인하고 설치할 수 있습니다. 설치 링크는 다른 기기에 공유할 때만 사용하세요.'}
                 </p>
                 {isWindowsTauri && (
                   <button
@@ -213,6 +242,16 @@ export const AboutWindow = () => {
                     onClick={() => void handleCheckForUpdates()}
                   >
                     앱 내부에서 업데이트 확인 및 설치
+                  </button>
+                )}
+                {isMacOSTauri && appService?.hasUpdater && (
+                  <button
+                    type='button'
+                    className='btn btn-sm btn-primary cursor-pointer p-1 text-xs'
+                    disabled={isUpdateBusy}
+                    onClick={() => void handleCheckForUpdates()}
+                  >
+                    macOS 업데이트 확인
                   </button>
                 )}
                 {isWindowsTauri && <AutoUpdatePreference />}
@@ -226,15 +265,20 @@ export const AboutWindow = () => {
                 <button
                   type='button'
                   className='btn btn-sm btn-secondary cursor-pointer p-1 text-xs'
-                  onClick={handleShareWindowsApp}
+                  onClick={handleShareInstaller}
                   disabled={shareStatus === 'checking'}
                 >
-                  {shareStatus === 'checking' ? '설치 링크 확인 중…' : 'Windows 설치 링크 복사'}
+                  {shareStatus === 'checking'
+                    ? '설치 링크 확인 중…'
+                    : isMacOSTauri
+                      ? 'macOS 설치 링크 복사'
+                      : 'Windows 설치 링크 복사'}
                 </button>
                 {shareStatus === 'unavailable' && (
                   <p className='text-neutral-content max-w-72 text-xs' role='status'>
-                    새 통합 Windows 설치 파일이 공개되면 여기서 바로 다운로드 링크를 복사할 수
-                    있습니다.
+                    {isMacOSTauri
+                      ? '새 통합 macOS 설치 파일(.dmg)이 공개되면 여기서 바로 다운로드 링크를 복사할 수 있습니다.'
+                      : '새 통합 Windows 설치 파일이 공개되면 여기서 바로 다운로드 링크를 복사할 수 있습니다.'}
                   </p>
                 )}
                 {shareStatus === 'error' && (

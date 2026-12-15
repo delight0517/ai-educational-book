@@ -438,8 +438,18 @@ export const UpdaterContent = ({
         .filter((item) => item.length > 0);
     };
     const updateChangelogs = async (update: GenericUpdate) => {
+      const targetVersion = update.version || newVersion;
       setNewVersion(update.version);
-      let changelogs = await fetchChangelogs(oldVersion || currentVersion);
+      let changelogs =
+        checkUpdate && update.body?.trim()
+          ? [
+              {
+                version: update.version,
+                date: new Date(update.date || Date.now()).toLocaleDateString(),
+                notes: parseNumberedList(update.body),
+              },
+            ]
+          : await fetchChangelogs(oldVersion || currentVersion);
       if (changelogs.length === 0 && update.date && update.body) {
         changelogs = [
           {
@@ -462,7 +472,7 @@ export const UpdaterContent = ({
       }
 
       setChangelogs(changelogs);
-      setLastShownReleaseNotesVersion(newVersion);
+      setLastShownReleaseNotesVersion(targetVersion);
     };
     if (update) {
       updateChangelogs(update);
@@ -602,9 +612,20 @@ export const UpdaterContent = ({
 
                 {changelogs.length > 0 && semver.gt(changelogs[0]!.version, currentVersion) ? (
                   <div className='flex gap-2'>
-                    {(appService?.isIOSApp || appService?.isMacOSApp) && (
+                    {appService?.isIOSApp && (
                       <Link
                         href='https://apps.apple.com/app/id6738622779'
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        className='btn btn-primary btn-sm'
+                      >
+                        {_('Check Update')}
+                      </Link>
+                    )}
+
+                    {appService?.isMacOSApp && (
+                      <Link
+                        href='https://github.com/delight0517/ai-educational-book/releases'
                         target='_blank'
                         rel='noopener noreferrer'
                         className='btn btn-primary btn-sm'

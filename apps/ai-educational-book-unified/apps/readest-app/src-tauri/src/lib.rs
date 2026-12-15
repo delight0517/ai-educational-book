@@ -441,9 +441,22 @@ fn compute_updater_disabled(
 }
 
 #[cfg(desktop)]
+fn compute_desktop_updater_disabled(
+    env_disable: bool,
+    is_macos: bool,
+    macos_signed_update: bool,
+    is_linux: bool,
+    is_flatpak: bool,
+    is_appimage: bool,
+) -> bool {
+    let macos_unsigned = is_macos && !macos_signed_update;
+    compute_updater_disabled(env_disable || macos_unsigned, is_linux, is_flatpak, is_appimage)
+}
+
+#[cfg(desktop)]
 fn updater_disabled() -> bool {
-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok()
-        || (cfg!(target_os = "macos") && option_env!("AIEB_MACOS_SIGNED_UPDATE") != Some("1"));
+    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
+    let macos_signed_update = option_env!("AIEB_MACOS_SIGNED_UPDATE") == Some("1");
     #[cfg(target_os = "linux")]
     {
         let is_flatpak =
@@ -452,11 +465,25 @@ fn updater_disabled() -> bool {
             || std::env::current_exe()
                 .map(|path| path.to_string_lossy().contains("/tmp/.mount_"))
                 .unwrap_or(false);
-        compute_updater_disabled(env_disable, true, is_flatpak, is_appimage)
+        compute_desktop_updater_disabled(
+            env_disable,
+            cfg!(target_os = "macos"),
+            macos_signed_update,
+            true,
+            is_flatpak,
+            is_appimage,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        compute_updater_disabled(env_disable, false, false, false)
+        compute_desktop_updater_disabled(
+            env_disable,
+            cfg!(target_os = "macos"),
+            macos_signed_update,
+            false,
+            false,
+            false,
+        )
     }
 }
 
@@ -1635,7 +1662,10 @@ pub fn run() {
 
 #[cfg(all(test, desktop))]
 mod tests {
-    use super::{compute_updater_disabled, default_window_size, DEFAULT_WINDOW_SIZE};
+    use super::{
+        compute_desktop_updater_disabled, compute_updater_disabled, default_window_size,
+        DEFAULT_WINDOW_SIZE,
+    };
 
     #[test]
     fn monitor_with_room_keeps_the_shipped_default() {
@@ -1698,5 +1728,22 @@ mod tests {
         // macOS / Windows: the flatpak/appimage clause must not apply, so the
         // updater stays enabled unless the env opt-out is set.
         assert!(!compute_updater_disabled(false, false, false, false));
+    }
+
+    #[test]
+    fn macos_unsigned_build_disables_updater() {
+        assert!(compute_desktop_updater_disabled(
+            false, true, false, false, false, false
+        ));
+    }
+
+    #[test]
+    fn macos_signed_build_enables_updater_unless_opted_out() {
+        assert!(!compute_desktop_updater_disabled(
+            false, true, true, false, false, false
+        ));
+        assert!(compute_desktop_updater_disabled(
+            true, true, true, false, false, false
+        ));
     }
 }

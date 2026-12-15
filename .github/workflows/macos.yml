@@ -1,0 +1,309 @@
+name: macOS distribution
+
+on:
+  push:
+    branches: [main]
+    tags: ['unified-*']
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Require notarized installer and signed Tauri updater artifacts
+        type: boolean
+        default: false
+      publish_release:
+        description: Upload built macOS assets to the matching unified-<version> GitHub release
+        type: boolean
+        default: false
+      release_tag:
+        description: Optional release tag override (defaults to unified-<package.json version>)
+        type: string
+        default: ''
+
+concurrency:
+  group: macos-${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'unified-')
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      signed: ${{ steps.signing_mode.outputs.signed }}
+      artifact_name: aieb-macos-universal
+    defaults:
+      run:
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/ai-educational-book-unified/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/ai-educational-book-unified
+          key: macos-universal-v1
+
+      - name: Verify release version metadata
+        id: meta
+        working-directory: .
+        run: |
+          set -euo pipefail
+          tag=""
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            tag="${{ github.event.release.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/unified-* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            tag="${{ inputs.release_tag }}"
+          fi
+          version=$(node scripts/macos-release.mjs check-version --package-json apps/ai-educational-book-unified/apps/readest-app/package.json ${tag:+--tag "$tag"})
+          effective_tag="${tag:-unified-$version}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$effective_tag" >> "$GITHUB_OUTPUT"
+          echo "Resolved AIEB version=$version release_tag=$effective_tag"
+
+      - name: Resolve macOS signing mode
+        id: signing_mode
+        working-directory: .
+        env:
+          AIEB_UPDATER_PUBLIC_KEY: ${{ vars.AIEB_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          mode="unsigned"
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            mode="unsigned"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.signed }}" == "true" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/tags/unified-* ]]; then
+              echo "Official signing is allowed on main or unified-* tags only." >&2
+              exit 1
+            fi
+            mode="signed"
+          elif [[ "${{ github.event_name }}" == "release" || "$GITHUB_REF" == refs/tags/unified-* ]]; then
+            mode="auto"
+          fi
+          result=$(node scripts/macos-release.mjs resolve-signing-mode --mode "$mode")
+          signed=$(node -e "const r = JSON.parse(process.argv[1]); process.stdout.write(String(r.signed));" "$result")
+          missing=$(node -e "const r = JSON.parse(process.argv[1]); process.stdout.write(r.missing.join(', '));" "$result")
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          if [[ "$signed" == "true" ]]; then
+            echo "Building signed & notarized macOS release with Tauri auto-updater enabled."
+          else
+            echo "Building unsigned/ad-hoc macOS candidate (auto-updater disabled). Missing signing vars/secrets: ${missing:-none}"
+          fi
+
+      - name: Install shared workspace dependencies
+        working-directory: apps/ai-educational-book-unified
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare shared reader assets
+        run: |
+          node scripts/setup-simplecc.mjs
+          pnpm setup-vendors
+
+      - name: Run release script, updater, and Rust tests
+        run: |
+          node --test "$GITHUB_WORKSPACE/scripts/macos-release.test.mjs"
+          pnpm exec vitest run \
+            src/__tests__/helpers/updater.test.ts \
+            src/__tests__/components/AboutWindow.test.tsx \
+            src/__tests__/components/update/UpdateFloatingBadge.test.tsx \
+            src/__tests__/components/UpdaterWindow.test.tsx \
+            src/__tests__/services/constants.test.ts
+          cargo test -p Readest --lib -- --skip pdf_parser::tests::extracts_info_and_xmp_without_loading_pdf_into_a_vec
+
+      - name: Build shared frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          cp .env.tauri.example .env.tauri
+          node node_modules/dotenv-cli/cli.js -e .env.tauri -- node node_modules/next/dist/bin/next build --webpack
+
+      - name: Build unsigned review candidate
+        if: steps.signing_mode.outputs.signed != 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          config=$(node "$GITHUB_WORKSPACE/scripts/macos-release.mjs" tauri-config)
+          node scripts/tauri.mjs build --target universal-apple-darwin --bundles app --config "$config"
+
+      - name: Build notarized app and signed updater
+        if: steps.signing_mode.outputs.signed == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+          AIEB_MACOS_SIGNED_UPDATE: '1'
+          AIEB_UPDATER_PUBLIC_KEY: ${{ vars.AIEB_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          config=$(node "$GITHUB_WORKSPACE/scripts/macos-release.mjs" tauri-config --signed)
+          node scripts/tauri.mjs build --target universal-apple-darwin --bundles app --config "$config"
+
+      - name: Verify, package DMG, and smoke-test installer
+        env:
+          SIGNED: ${{ steps.signing_mode.outputs.signed }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/aieb-target
+        run: |
+          set -euo pipefail
+          bundle="$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle/macos"
+          app="$bundle/AI Educational Book.app"
+          bin="$app/Contents/MacOS/AiEducationalBook"
+          lipo -verify_arch arm64 x86_64 "$bin"
+          codesign --verify --deep --strict "$app"
+          actual=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          node "$GITHUB_WORKSPACE/scripts/macos-release.mjs" check-version \
+            --package-json ./package.json \
+            --bundle-version "$actual" \
+            --tag "$RELEASE_TAG"
+          bin_bytes=$(stat -f '%z' "$bin")
+          if (( bin_bytes < 52428800 )); then
+            echo "AiEducationalBook binary too small ($bin_bytes bytes); embedded frontend missing?" >&2
+            exit 1
+          fi
+          bin_sha256=$(shasum -a 256 "$bin" | awk '{print $1}')
+
+          stage="$RUNNER_TEMP/aieb-dmg"
+          artifacts="$RUNNER_TEMP/aieb-macos"
+          rm -rf "$stage" "$artifacts"
+          mkdir -p "$stage" "$artifacts"
+          ditto "$app" "$stage/AI Educational Book.app"
+          ln -s /Applications "$stage/Applications"
+          install -m 755 "$GITHUB_WORKSPACE/install-mac.sh" "$stage/install-mac.sh"
+          install -m 755 "$GITHUB_WORKSPACE/uninstall-mac.sh" "$stage/uninstall-mac.sh"
+          install -m 755 "$GITHUB_WORKSPACE/scripts/Uninstall-macOS.command" "$stage/Uninstall-macOS.command"
+          cp "$GITHUB_WORKSPACE/LICENSE" "$stage/LICENSE-MIT.txt"
+          cp "$GITHUB_WORKSPACE/apps/ai-educational-book-unified/LICENSE" "$stage/LICENSE-AGPL-3.0.txt"
+          cp "$GITHUB_WORKSPACE/THIRD-PARTY-NOTICES.md" "$stage/THIRD-PARTY-NOTICES.md"
+
+          suffix=review
+          notarized=false
+          if [[ "$SIGNED" == "true" ]]; then
+            xcrun stapler validate "$app"
+            suffix=release
+            notarized=true
+          fi
+
+          dmg_name="AIEB-$VERSION-macos-universal-$suffix.dmg"
+          dmg="$artifacts/$dmg_name"
+          hdiutil create -quiet -volname 'AI Educational Book' -srcfolder "$stage" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          dmg_sha256=$(shasum -a 256 "$dmg" | awk '{print $1}')
+
+          # Smoke-test DMG -> install-mac.sh -> uninstall-mac.sh against an isolated temp dir
+          smoke_apps="$RUNNER_TEMP/aieb-smoke-apps"
+          mkdir -p "$smoke_apps"
+          "$GITHUB_WORKSPACE/install-mac.sh" --candidate "$dmg" --install-dir "$smoke_apps"
+          test -d "$smoke_apps/AI Educational Book.app"
+          "$GITHUB_WORKSPACE/uninstall-mac.sh" --install-dir "$smoke_apps" --yes --delete
+          test ! -d "$smoke_apps/AI Educational Book.app"
+
+          updater_archive=""
+          updater_manifest=""
+          if [[ "$SIGNED" == "true" ]]; then
+            archive="$app.tar.gz"
+            updater_archive="AIEB-$VERSION-macos-universal.app.tar.gz"
+            updater_manifest="aieb-macos-update.json"
+            test -s "$archive"
+            test -s "$archive.sig"
+            cp "$archive" "$artifacts/$updater_archive"
+            cp "$archive.sig" "$artifacts/$updater_archive.sig"
+            node "$GITHUB_WORKSPACE/scripts/macos-release.mjs" manifest \
+              --version "$VERSION" \
+              --tag "$RELEASE_TAG" \
+              --asset "$updater_archive" \
+              --sig "$artifacts/$updater_archive.sig" \
+              --out "$artifacts/$updater_manifest"
+          fi
+
+          node "$GITHUB_WORKSPACE/scripts/macos-release.mjs" provenance \ \
+            --source-revision "$GITHUB_SHA" \
+            --version "$VERSION" \
+            --tag "$RELEASE_TAG" \
+            --signed "$SIGNED" \
+            --notarized "$notarized" \
+            --dmg-name "$dmg_name" \
+            --dmg-sha256 "$dmg_sha256" \
+            --binary-sha256 "$bin_sha256" \
+            --binary-bytes "$bin_bytes" \
+            ${updater_archive:+--updater-archive "$updater_archive"} \
+            ${updater_manifest:+--updater-manifest "$updater_manifest"} \
+            --out "$artifacts/macos-release-provenance.json"
+
+          install -m 755 "$GITHUB_WORKSPACE/install-mac.sh" "$artifacts/install-mac.sh"
+          install -m 755 "$GITHUB_WORKSPACE/uninstall-mac.sh" "$artifacts/uninstall-mac.sh"
+
+          cd "$artifacts"
+          shasum -a 256 ./* > SHA256SUMS-macos.txt
+          shasum -a 256 -c SHA256SUMS-macos.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aieb-macos-universal
+          path: ${{ runner.temp }}/aieb-macos/
+          if-no-files-found: error
+
+  publish-macos-release:
+    needs: macos
+    if: >-
+      github.repository == 'delight0517/ai-educational-book' &&
+      (
+        (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'unified-')) ||
+        startsWith(github.ref, 'refs/tags/unified-') ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.macos.outputs.artifact_name }}
+          path: dist-macos
+
+      - name: Attach macOS assets to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.macos.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::GitHub release '$RELEASE_TAG' does not exist yet; macOS artifacts remain attached to this workflow run."
+            exit 0
+          fi
+          gh release upload "$RELEASE_TAG" dist-macos/* --repo "$GITHUB_REPOSITORY" --clobber

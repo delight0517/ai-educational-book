@@ -16,4 +16,11 @@
 - [x] Confirm official GitHub repository owner and public hosting scope (`delight0517/ai-educational-book`).
 - [ ] Obtain approved Focus Fense/Bluecloud, Only Chat/3F Browser, and Secom Career Desk integration contracts; don't advertise these bridges as available until the adapters work end to end.
 
+## macOS & Windows–Mac synchronized release
+
+- [x] Add macOS build/release GitHub Actions workflow (`.github/workflows/macos.yml`) and release metadata/manifest helper (`scripts/macos-release.mjs`) synced to `package.json` and `unified-*` release tags.
+- [x] Add safe macOS install/uninstall scripts (`install-mac.sh`, `uninstall-mac.sh`, `scripts/Uninstall-macOS.command`) preserving user books and settings, and gate unsigned builds cleanly with `AIEB_MACOS_SIGNED_UPDATE`.
+- [ ] Configure GitHub repository secrets (`TAURI_SIGNING_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`) and variables (`AIEB_UPDATER_PUBLIC_KEY`, `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID`) for notarized macOS releases and Tauri auto-updates.
+- [ ] Run a signed `workflow_dispatch` or `unified-*` tag release on GitHub Actions, verify `aieb-macos-update.json` + `.app.tar.gz.sig` + notarization (`xcrun stapler validate`), and complete an end-to-end auto-update test on macOS from `N` to `N+1`.
+
 `publish/`, `bin/`, and `obj/` are excluded from source; the reviewed release ZIP is attached only to the versioned GitHub release.

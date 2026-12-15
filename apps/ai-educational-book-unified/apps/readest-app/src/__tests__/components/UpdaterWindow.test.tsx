@@ -237,4 +237,21 @@ describe('UpdaterContent — auto-translated changelog', () => {
     expect(mockTranslate).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Show original' })).toBeNull();
   });
+
+  it('prefers inline update body notes from the signed macOS feed over remote changelog fetch', async () => {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    vi.mocked(check).mockResolvedValueOnce({
+      currentVersion: '0.2.21',
+      version: '0.2.22',
+      date: '2026-12-15T00:00:00Z',
+      body: '1. macOS auto-updater release 2. Unified DMG installer',
+      downloadAndInstall: vi.fn(),
+    } as never);
+
+    render(<UpdaterContent latestVersion='0.2.22' />);
+
+    await waitFor(() => expect(screen.getByText('macOS auto-updater release')).toBeTruthy());
+    expect(screen.getByText('Unified DMG installer')).toBeTruthy();
+    expect(window.fetch).not.toHaveBeenCalled();
+  });
 });
