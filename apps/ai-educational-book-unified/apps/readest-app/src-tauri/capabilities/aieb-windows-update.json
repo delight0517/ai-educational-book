@@ -12,6 +12,8 @@
   ],
   "permissions": [
     "allow-aieb-install-release-update",
+    "allow-aieb-cancel-release-update",
+    "allow-aieb-rollback-release-update",
     "allow-aieb-update-diagnostics-enabled",
     "allow-aieb-set-update-diagnostics-enabled",
     "allow-aieb-report-update-check-failure"

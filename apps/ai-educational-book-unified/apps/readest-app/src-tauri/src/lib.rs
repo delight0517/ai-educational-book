@@ -22,7 +22,44 @@ use tauri_plugin_fs::FsExt;
 
 #[cfg(desktop)]
 use tauri::{Listener, Url};
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_update_diagnostics_enabled() -> bool {
+    windows_update_diagnostics::enabled()
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_set_update_diagnostics_enabled(enabled: bool) -> Result<(), String> {
+    windows_update_diagnostics::set_enabled(enabled)?;
+    if enabled {
+        windows_update_diagnostics::drain_in_background();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn aieb_report_update_check_failure(
+    app: tauri::AppHandle, code: String, http_status: Option<u16>,
+) {
+    let code = match code.as_str() {
+        "http-error" => "http-error",
+        "invalid-manifest" => "invalid-manifest",
+        _ => "network-error",
+    };
+    windows_update_diagnostics::record(
+        "release-check", code, &app.package_info().version.to_string(), "unknown", None, http_status,
+    );
+    windows_update_diagnostics::drain_in_background();
+}
+
+
 mod aieb_release_updater;
+#[cfg(target_os = "windows")]
+mod desktop_controls;
+#[cfg(target_os = "windows")]
+mod windows_update_diagnostics;
 mod backup_zip;
 #[cfg(target_os = "macos")]
 mod browser_cookies_macos;
@@ -692,6 +729,16 @@ pub fn run() {
             aieb_release_updater::aieb_cancel_release_update,
             #[cfg(target_os = "windows")]
             aieb_release_updater::aieb_rollback_release_update,
+            #[cfg(target_os = "windows")]
+            aieb_update_diagnostics_enabled,
+            #[cfg(target_os = "windows")]
+            aieb_set_update_diagnostics_enabled,
+            #[cfg(target_os = "windows")]
+            aieb_report_update_check_failure,
+            #[cfg(target_os = "windows")]
+            desktop_controls::get_windows_desktop_settings,
+            #[cfg(target_os = "windows")]
+            desktop_controls::set_windows_desktop_settings,
             allow_paths_in_scopes,
             cover_thumbnail::optimize_cover_thumbnails,
             #[cfg(target_os = "windows")]
@@ -961,6 +1008,11 @@ pub fn run() {
 
     builder
         .setup(|#[allow(unused_variables)] app| {
+            #[cfg(target_os = "windows")]
+            {
+                desktop_controls::start();
+                windows_update_diagnostics::drain_in_background();
+            }
             #[cfg(target_os = "windows")]
             if let Err(error) = aieb_activity_tracker::start(app.handle().clone()) {
                 log::error!("Failed to start AIEB study-time tracker: {error}");
@@ -1301,6 +1353,10 @@ pub fn run() {
         .run(
             #[allow(unused_variables)]
             |app_handle, event| {
+                #[cfg(target_os = "windows")]
+                if matches!(event, tauri::RunEvent::Exit) {
+                    desktop_controls::stop();
+                }
                 #[cfg(target_os = "macos")]
                 match event {
                     tauri::RunEvent::Opened { urls } => {
