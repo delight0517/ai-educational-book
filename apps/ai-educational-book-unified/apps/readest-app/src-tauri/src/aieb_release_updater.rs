@@ -237,11 +237,6 @@ pub async fn aieb_install_release_update(
 ) -> Result<String, String> {
     AIEB_UPDATE_CANCELLED.store(false, Ordering::SeqCst);
     validate_release_update_target(&download_url, &version, &tag_name)?;
-    let target = semver::Version::parse(&version).map_err(|_| "업데이트 버전 형식이 올바르지 않습니다.".to_string())?;
-    let installed = app.package_info().version.clone();
-    if target <= installed {
-        return Err("현재 버전과 같거나 이전 버전으로 자동 업데이트할 수 없습니다.".to_string());
-    }
 
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "현재 Windows 사용자 설치 위치를 확인할 수 없습니다.".to_string())?;

@@ -62,12 +62,12 @@ reqwest = { version = "0.12", default-features = false, features = [
 # is unchanged. See .cargo/cef.toml.
 tauri = { version = "2", default-features = false, features = [
   "protocol-asset",
-  "compression",
   "common-controls-v6",
   "dynamic-acl",
 ] }
 tauri-build = "2"
 tauri-plugin-log = "2"
+sha2 = "0.10"
 tauri-plugin-fs = "2"
 tauri-plugin-os = "2"
 # `unsafe-headers` lets callers pass fetch-spec "forbidden" headers (Origin,
@@ -234,8 +234,18 @@ winreg = "0.52"
 # saved geometry is restored (see restore_main_window_state in src/lib.rs).
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
+
+# Keep compressed assets on non-Windows builds. Windows packages use uncompressed assets for the existing embedded-asset gate.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+tauri = { version = "2", default-features = false, features = ["compression"] }

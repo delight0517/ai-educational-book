@@ -12,7 +12,7 @@ export interface WriterAutoScrollConfig {
 export const AUTO_SCROLL_STORAGE_KEY = 'aieb-writer-autoscroll-v1';
 
 export const DEFAULT_AUTO_SCROLL_CONFIG: WriterAutoScrollConfig = {
-  mode: 'typewriter',
+  mode: 'off',
   anchor: 'center',
   animation: 'smooth',
   minParagraphs: 3,
@@ -22,7 +22,7 @@ export function normalizeAutoScrollConfig(
   raw: Partial<WriterAutoScrollConfig> | null | undefined,
 ): WriterAutoScrollConfig {
   const mode: AutoScrollMode =
-    raw?.mode === 'off' || raw?.mode === 'page-flip' || raw?.mode === 'typewriter' ? raw.mode : 'typewriter';
+    raw?.mode === 'page-flip' || raw?.mode === 'typewriter' ? raw.mode : 'off';
   const anchor: TypewriterAnchor = raw?.anchor === 'lower' ? 'lower' : 'center';
   const animation: AutoScrollAnimation =
     raw?.animation === 'direct' ? 'direct' : 'smooth';

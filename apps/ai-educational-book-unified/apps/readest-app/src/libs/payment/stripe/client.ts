@@ -4,6 +4,7 @@ import { loadStripe, Stripe as StripeClient } from '@stripe/stripe-js';
 import { getAPIBaseUrl, isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { getAccessToken } from '@/utils/access';
+import { decodePublicConfig } from '@/utils/decodePublicConfig';
 import { StripeProductMetadata } from '@/types/payment';
 import { AvailablePlan, PlanType } from '@/types/quota';
 
@@ -15,7 +16,8 @@ export const getStripe = () => {
       process.env.NODE_ENV === 'production'
         ? process.env['NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY_BASE64']
         : process.env['NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY_DEV_BASE64'];
-    stripePromise = loadStripe(atob(publishableKey!));
+    const key = decodePublicConfig(publishableKey);
+    stripePromise = key ? loadStripe(key) : Promise.resolve(null);
   }
   return stripePromise;
 };

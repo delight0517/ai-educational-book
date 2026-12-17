@@ -14,7 +14,7 @@ $releaseDir = Join-Path $repoRoot 'recovery\cargo-target\release'
 $exePath = Join-Path $releaseDir 'AiEducationalBook.exe'
 $thumbDllPath = Join-Path $releaseDir 'readest_thumbnail.dll'
 $iconsDir = Join-Path $repoRoot 'apps\ai-educational-book-unified\apps\readest-app\src-tauri\icons'
-$sbomPath = Join-Path $repoRoot 'artifacts\release-windows-x64\SBOM.spdx.json'
+$sbomPath = Join-Path $repoRoot 'artifacts\tauri-windows-x64\SBOM.spdx.json'
 $rootLicense = Join-Path $repoRoot 'LICENSE'
 $unifiedLicense = Join-Path $repoRoot 'apps\ai-educational-book-unified\LICENSE'
 $noticesPath = Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md'
@@ -36,7 +36,7 @@ $outRoot = Join-Path $repoRoot "artifacts\msix\$Version"
 $stageDir = Join-Path $outRoot 'staging'
 $assetsDir = Join-Path $stageDir 'Assets'
 if (Test-Path -LiteralPath $stageDir) {
-    Remove-Item -LiteralPath $stageDir -Recurse -Force
+    throw "Refusing to overwrite an existing staging directory: $stageDir"
 }
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
 

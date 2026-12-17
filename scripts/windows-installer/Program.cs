@@ -23,12 +23,13 @@ internal static class Program
 
         if (args.Length > 0 && args[0].Equals("--app-update", StringComparison.OrdinalIgnoreCase))
         {
+            var failureRecorded = false;
             try
             {
                 ValidateEmbeddedPayload();
                 try
                 {
-                    return RunInAppUpdate(args);
+                    return RunInAppUpdate(args, ref failureRecorded);
                 }
                 finally
                 {
@@ -37,6 +38,8 @@ internal static class Program
             }
             catch (Exception error)
             {
+                if (!failureRecorded)
+                    RecordUpdateFailure("helper-install", GetArgumentValue(args, "--version"), error);
                 MessageBox.Show(
                     $"업데이트를 적용하지 못했습니다. 사용자 데이터는 업데이트에서 삭제하지 않습니다.\n\n{error.Message}",
                     "AI Educational Book 업데이트",
@@ -64,7 +67,7 @@ internal static class Program
         }
     }
 
-    private static int RunInAppUpdate(string[] args)
+    private static int RunInAppUpdate(string[] args, ref bool failureRecorded)
     {
         var parentPidText = GetArgumentValue(args, "--parent-pid");
         if (!int.TryParse(parentPidText, out var parentPid) || parentPid <= 0)
@@ -82,6 +85,7 @@ internal static class Program
         if (!File.Exists(installedExe))
             throw new FileNotFoundException("정본 AIEB가 설치되어 있지 않아 앱 내부 업데이트를 진행할 수 없습니다.", installedExe);
         var parentExited = false;
+        var failureStage = "helper-install";
         string? extractedRoot = null;
         try
         {
@@ -156,6 +160,7 @@ internal static class Program
             if (!File.Exists(installedExe))
                 throw new FileNotFoundException("업데이트 후 정본 AIEB 실행 파일이 없습니다.", installedExe);
 
+            failureStage = "helper-restart";
             using var updatedApp = Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true })
                 ?? throw new InvalidOperationException("업데이트한 AIEB를 다시 열지 못했습니다.");
             var opened = false;
@@ -189,8 +194,10 @@ internal static class Program
             throw new InvalidOperationException(
                 "새 버전 창이 열리지 않아 검증된 이전 버전을 복구했습니다.");
         }
-        catch
+        catch (Exception error)
         {
+            RecordUpdateFailure(failureStage, targetVersion, error);
+            failureRecorded = true;
             if (parentExited && File.Exists(installedExe))
             {
                 try { Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true }); }
@@ -207,6 +214,40 @@ internal static class Program
         }
     }
 
+
+    private static void RecordUpdateFailure(string stage, string? target, Exception error)
+    {
+        try
+        {
+            static string SafeVersion(string? raw) =>
+                Version.TryParse(raw, out var version) && version.Build >= 0
+                    ? version.ToString(3)
+                    : "unknown";
+
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "AI Educational Book");
+            var installed = Path.Combine(root, "AiEducationalBook.exe");
+            var installedVersion = File.Exists(installed)
+                ? FileVersionInfo.GetVersionInfo(installed).ProductVersion
+                : null;
+            var outbox = Path.Combine(root, "update-diagnostics", "outbox");
+            Directory.CreateDirectory(outbox);
+            var final = Path.Combine(outbox, $"helper-{Guid.NewGuid():N}.json");
+            var temp = final + ".tmp";
+            var detail = new
+            {
+                schema_version = 1,
+                stage,
+                code = stage == "helper-restart" ? "restart-failed" : "installer-failed",
+                installed = SafeVersion(installedVersion),
+                target = SafeVersion(target),
+                os_code = (error.GetBaseException() as System.ComponentModel.Win32Exception)?.NativeErrorCode
+            };
+            File.WriteAllBytes(temp, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(detail));
+            File.Move(temp, final);
+        }
+        catch (Exception) { /* Diagnostic availability must not affect recovery. */ }
+    }
 
     private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     private const string AiebDisplayName = "AI Educational Book";
