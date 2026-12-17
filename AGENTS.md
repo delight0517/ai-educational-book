@@ -34,3 +34,6 @@ All AI agents (Codex, Antigravity, Claude Code, OnlyChat) working in `C:\Users\d
 
 ## 4. Cleanup & BBS Discipline
 - Preserve `%LOCALAPPDATA%\AI Educational Book\UserData` and never stage temporary files with `git add` without committing or resetting (`git reset`).
+
+## Rollback guard (mandatory before BBS release / install / session end)
+Run `pwsh scripts/Check-RollbackGuard.ps1 -Fetch`. Non-zero exit = uncommitted, unpushed or diverged work; fix before releasing the BBS reservation. Never build/install a release from a branch that is behind or diverged from origin.
