@@ -1,5 +1,19 @@
 # AI Educational Book — Product TODO
 
+## 2026-12-17 AIEB 모바일 문서 동기화
+- 프로젝트 `ai-educational-book-unified` (Tauri/웹 모바일 작성기), 정본 `apps/ai-educational-book-unified/apps/readest-app`, main 944b38e. 기존 Google Drive 사용자 저장소를 사용한다.
+- [x] 문서별 저장과 변경분 동기화, 기존 작업공간 이전 및 충돌 보존을 구현했다. 동기화 7개 및 작성기 테스트 1개와 TypeScript 검사를 통과했다. 모바일 동기화 버튼을 추가했다.
+- [x] 작성기 목록에 페이지 계층 표시와 부모 이동을 추가했다. parentId를 문서별 동기화에 포함하고 기존 페이지는 루트에 유지한다. 누락 부모와 순환 이동을 방어하며 충돌 및 기존 데이터 호환을 로컬 테스트로 확인한다.
+- [ ] 모바일 실기기 및 기존 계정 동기화는 별도 검증한다. 실제 계정 연결·배포 없이 로컬 테스트만 수행한다.
+- 범위는 작성기와 Drive 동기화이며 레거시 WPF, 다른 앱, 설치된 앱은 변경하지 않는다.
+
+## 2026-12-16 writing and update safety
+- [x] Default new writer sessions to dark backdrop, collapsed header and typewriter follow. Preserve saved preferences.
+- [x] Reduce automatic BlueCloud note sync to 30 minutes with a 60-second initial delay.
+- [x] Reject same-version and older automatic updates in the Tauri installer command.
+- [x] Writer auto-scroll tests and TypeScript check passed.
+- [ ] Rust check was interrupted at the 30-second limit. Complete Rust validation and canonical release build before installation. The running installed app has not been changed.
+
 Project: `ai-educational-book-unified` (Windows Tauri v2 app, Readest-based).
 Canonical app source: `apps/ai-educational-book-unified/apps/readest-app`; installed path: `%LOCALAPPDATA%\AI Educational Book\AiEducationalBook.exe`.
 The root `AiEducationalBook.csproj` is a separate legacy WPF headless round-trip utility, not the unified release app. Current task: `aieb-user-windows-backlog-20261202`.
@@ -10,7 +24,8 @@ Status updated: 2026-12-03.
 
 ### 1. Service integrations and blog publishing — Planned
 - [ ] Integrate with Only Chat's 3F Browser (Only Chat's dedicated browser) through its supported local/API contract; display truthful connection state.
-- [ ] Reuse the existing Secom Career Desk web-posting system through an approved API/plugin/IPC contract. The app should hand off a finished-book post payload and display the resulting destination/status without copying or replacing Secom's publishing engine.
+- [x] Reuse the existing Secom Career Desk web-posting system through an approved API/plugin/IPC contract. The app should hand off a finished-book post payload and display the resulting destination/status without copying or replacing Secom's publishing engine.
+  - [x] [Secom Career Desk <-> AIEB publish handoff contract & adapter slice, 2026-12-13] Implemented `publish-handoff-core.cjs` (`buildPublishContractManifest`, `createPublishHandoffService` writing `publish_contract.json` and staging idempotent drafts in `secom-publish-handoffs.json`) and wired `GET/POST /v1/publish-handoff` into `SecomCareerDesk/source/main.cjs` `agentBridgeServer` (`node --test test/publish-handoff.test.cjs test/only-chat-router-client.test.cjs` 9/9 passed, `node --check main.cjs` passed). On AIEB, updated `publish_bridge.rs` (`secom_user_data_dirs`, `discover_secom_bridge_in_dirs`, `handoff_post_to_secom` registered in `lib.rs`) and `publishingWorkflow.ts` (`handoffPostToSecom`, `handoff_staged` status, `secom://draft-handoff/...` canonical URL without copying Secom tokens). `cargo test --lib publish_bridge` passed 3/3, Vitest passed 9/9 (`publishingWorkflow.test.ts` 7/7, `PublishStudioModal.test.tsx` 2/2), `tsc --noEmit --incremental false` and Biome lint (3 files) passed. Installed Secom/AIEB GUI rebuild & live desktop launch remain separate runtime checks.
 - [ ] Add destination selection, formatted preview, publish action/status, safe idempotent retry, and canonical post URL. Start in a test/draft destination.
   - [x] [Blog publish preview & idempotent retry contract slice, 2026-12-13] Added `src/services/blogPublishPreview.ts` with draft-only default destinations (`secom-draft`, `3f-browser-draft`), deterministic FNV-1a `idempotencyKey`, HTTPS `canonicalPostUrl` validation, and explicit user confirmation gate. Focused `blogPublishPreview.test.ts` passed (4/4). External 3F Browser / Secom Career Desk IPC/API wiring remains open pending owner contracts.
 - [ ] Require explicit confirmation for external publication until a clearly scoped user automation rule with visible state/stop controls exists.
@@ -55,6 +70,7 @@ Status updated: 2026-12-03.
 - [ ] Preserve drafts/settings/account state; block update during saves, uploads, authentication, or active chat. Provide cancel, restart-later, rollback, and visible update status.
   - [x] [UpdateFloatingBadge cancel & busy-guard slice, 2026-12-13] Added in-flight `취소` button (`cancelledUpdateRef`) and `document.body.dataset.aiebUpdateBlocked === 'true'` guard to `UpdateFloatingBadge.tsx`. Focused `UpdateFloatingBadge.test.tsx` (12/12) and `UpdaterWindow.test.tsx` (8/8) passed (20/20). Real Tauri installer transfer progress, restart-later, and rollback remain open.
   - [x] [UpdateFloatingBadge restart-later, bad-checksum, interrupted-download & rollback slice, 2026-12-13] Added `나중에 재시작` (`isRestartPending`), `이전 버전으로 복구` (`aieb_rollback_release_update` / recovery fallback), and focused tests for `restart-later`, `bad-checksum`, `interrupted-download`, and `rollback`. Focused `UpdateFloatingBadge.test.tsx` (15/15) and `UpdaterWindow.test.tsx` (8/8) passed (23/23); `tsc --noEmit --incremental false` exited 0. Real Tauri binary download progress and live installer execution remain open.
+  - [x] [Tauri download progress, Rust cancel & verified rollback slice, 2026-12-13] Moved `UpdateFloatingBadge` to bottom-right (`bottom-4 right-4`), added streaming `aieb-update-progress` events + progress bar UI, wired `aieb_cancel_release_update` (`AtomicBool`), and implemented `aieb_rollback_release_update` (`recovery/install-rollback` SHA-256 verified restore) in `src-tauri/src/aieb_release_updater.rs`. Focused Vitest `UpdateFloatingBadge.test.tsx` + `UpdaterWindow.test.tsx` (24/24), `tsc --noEmit --incremental false`, Biome lint (2 files), and Rust `cargo test --lib aieb_release_updater` (4/4) passed; bumped app version to `0.2.21`. Live GitHub release download/install execution remains open until a signed release is published.
 - [ ] Test no-update, new-release, bad-checksum, interrupted-download, cancel, and rollback cases before enabling updates.
 
 ### 6. Download website and Windows package — initial publication exists; correction pending

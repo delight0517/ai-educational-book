@@ -2,8 +2,8 @@
   "module": "plover_steno",
   "platform": "win32",
   "branch": "main",
-  "head": "22b0f8b",
-  "generatedAt": "2026-12-13T16:34:29.669Z",
+  "head": "5ee9ea8",
+  "generatedAt": "2026-12-14T01:44:22.486Z",
   "files": {
     "apps/ai-educational-book-unified/apps/readest-app/src-tauri/src/plover_steno.rs": {
       "exists": true,

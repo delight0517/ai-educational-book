@@ -1,0 +1,14 @@
+# AIEB public Windows 0.2.19
+
+- Owner Codex 01a25964-3e13-7fa3-88c4-f1dfab2fed95, BBS bb-c18e5a08-e1ee-4654-90ae-dab6c8bc0b98. User authorized latest GitHub release and opt-in auto-application. Canonical main cf6fdd9 and official current tag unified-0.2.7. The 297 dirty paths were inventoried before writes. Leave the canonical working tree in place.
+- Release candidate: isolated checkout from canonical main, reviewed committed shared build fixes from 9efda0c (skip macOS distribution changes), and an allowlist for Windows update UI/installer/build source. No profile, books, local configuration, secrets or large build outputs. Verify build and checksum, updater opt-in, and rollback boundary before publishing versioned installer assets.
+
+- Version 0.2.19 exceeds the latest observed local package metadata 0.2.18 while the installed and public baseline is 0.2.7. The public candidate source branch is aieb-windows-release-0.2.19, commit f0945a03eb4504cffdf3d733e099c868b14087a6. CI run 48300103533 builds and verifies the embedded setup and exercises the native helper on synthetic UserData. Do not publish until checking run outcome and exact artifact hashes.
+- Focused Vitest 18/18 and TypeScript passed for the isolated working tree. The first CI exposed CRLF and mixed WPF/WinForms project filters; they were fixed. Native update ACL now explicitly grants only local Windows app windows. Two necessary shared source exports were recovered from the canonical working copy without copying the unrelated changes around them.
+- Local signing certificate check found only self-signed certificates. The candidate is associated with this public source and checked release hashes; report Authenticode trust separately.
+
+## Installed lifecycle audit, 2026-12-09
+
+- The public Windows release is unified-0.2.19 at 449bd9a. GitHub Actions 48305737052 passed 18 updater/About tests plus isolated replacement, restart and synthetic UserData preservation.
+- Applied the verified official 0.2.19 payload to the existing inactive canonical install in place. Installed executable SHA-256 DB47D3D2492EA4CAE1B2B104E4364EFE60D8204339DEB7A2F1A8435A879B20D2 matches release provenance. Windows uninstall registration now reads 0.2.19 and resolves to the existing uninstaller. The previous verified executable was backed up, and the user-data directory metadata and uninstaller hash remained unchanged. Local GUI and real data removal were not exercised.
+- Fresh-install gap for the next AIEB lifecycle slice: the standalone Setup calls Install-Windows.ps1, which copies the application but does not create a Windows uninstaller entry on a clean PC. The package includes Uninstall-Windows.ps1 as a separate removal path. Add durable installer-owned removal registration and verify actual install/upgrade/uninstall in isolation before claiming full lifecycle compliance.

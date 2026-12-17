@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "canonicalSource": "C:/Users/delig/Desktop/app dev/ai-educational-book",
+  "bbsTaskId": "aieb-source-transcript-replay-20261118",
+  "fullSourceRecovered": false,
+  "buildOrPromotionAllowedFromThisPartialSource": true,
+  "recoveredComponentCount": 11,
+  "evidenceFile": "recovery/antigravity-component-evidence.json",
+  "mainWriterStillMissingLaterCustomizations": false,
+  "nextAcceptance": "Recover remaining historical unpublished DriveReader source separately; main Writer installed production workflow is restored. Preserve current active release, static source backup and rollback.",
+  "reviewedCandidateBuildAllowed": true,
+  "installedPromotionVerified": true,
+  "restoredWriterSha256": "0c467a9b23d31bef3a083d00a8f66cb5e6ea3e6ae6b76c3b0bc9f32e7fe378fc",
+  "frontendProductionBuildPassed": true,
+  "activeReleaseId": "7671a033-9143-48bb-a21b-9c26effae3c7",
+  "promotionBasis": "Reviewed restored Writer source, full production build and actual installed-path isolated QA; fullSourceRecovered remains false for unpublished historical work"
+}
