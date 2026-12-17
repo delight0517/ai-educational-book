@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://delight0517.github.io/ai-educational-book/sitemap.xml

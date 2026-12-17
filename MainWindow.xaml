@@ -41,7 +41,7 @@
                     <StackPanel><TextBlock Text="THIS BOOK" FontSize="11" FontWeight="Bold" Foreground="#8994A7" Margin="2,3,0,12"/><TextBlock Text="Contents" FontWeight="SemiBold" FontSize="16" Margin="2,0,0,12"/><ListBox x:Name="EditorToc" BorderThickness="0" SelectionChanged="EditorToc_SelectionChanged"/></StackPanel>
                 </Border>
                 <Border Grid.Column="1" Background="White" BorderBrush="#E2E7EF" BorderThickness="1" CornerRadius="12" Padding="28">
-                    <DockPanel><TextBlock DockPanel.Dock="Bottom" x:Name="EditorHint" Text="Local draft · changes stay on this device" Foreground="#8994A7" FontSize="12" Margin="2,12,0,0"/><RichTextBox x:Name="Editor" BorderThickness="0" VerticalScrollBarVisibility="Auto" FontFamily="Segoe UI" FontSize="16" Foreground="#29364A" AcceptsTab="True" Padding="8" TextChanged="Editor_TextChanged"/></DockPanel>
+                    <DockPanel><TextBlock DockPanel.Dock="Bottom" x:Name="EditorHint" Text="새 노트를 만들려면 Ctrl+N 을 누르세요 · 로컬 초안은 이 PC에 자동 보관됩니다" Foreground="#8994A7" FontSize="12" Margin="2,12,0,0"/><RichTextBox x:Name="Editor" BorderThickness="0" VerticalScrollBarVisibility="Auto" FontFamily="Segoe UI" FontSize="16" Foreground="#29364A" AcceptsTab="True" Padding="8" TextChanged="Editor_TextChanged"/></DockPanel>
                 </Border>
             </Grid>
             <Grid x:Name="ReaderView" Visibility="Collapsed">
@@ -50,7 +50,7 @@
                     <StackPanel><TextBlock Text="READING" FontSize="11" FontWeight="Bold" Foreground="#8994A7" Margin="2,3,0,12"/><TextBlock Text="Contents" FontWeight="SemiBold" FontSize="16" Margin="2,0,0,12"/><ListBox x:Name="ReaderToc" BorderThickness="0" SelectionChanged="ReaderToc_SelectionChanged"/></StackPanel>
                 </Border>
                 <Border Grid.Column="1" Background="#FFFDF8" BorderBrush="#E5E0D7" BorderThickness="1" CornerRadius="14" Padding="56,48" Margin="0,10">
-                    <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><RichTextBox x:Name="ReaderPage" IsReadOnly="True" BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Disabled" FontFamily="Georgia" FontSize="19" Foreground="#2D3036" Padding="6"/><TextBlock Grid.Row="1" x:Name="PageLabel" Text="1 / 1" HorizontalAlignment="Center" Foreground="#8A867F" Margin="0,20,0,0"/></Grid>
+                    <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><RichTextBox x:Name="ReaderPage" IsReadOnly="True" BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto" FontFamily="Georgia" FontSize="19" Foreground="#2D3036" Padding="6"/><TextBlock Grid.Row="1" x:Name="PageLabel" Text="1 / 1" HorizontalAlignment="Center" Foreground="#8A867F" Margin="0,20,0,0"/></Grid>
                 </Border>
                 <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Center"><Button Content="↑" Click="Previous_Click"/><Button Content="↓" Click="Next_Click"/><TextBlock Text="Use ← →" TextAlignment="Center" TextWrapping="Wrap" Foreground="#8994A7" FontSize="11" Margin="2,8"/></StackPanel>
             </Grid>
