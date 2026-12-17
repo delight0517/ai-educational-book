@@ -10,3 +10,11 @@ distribution/package-release/
 distribution/*.zip
 distribution/*.zip.sha256
 distribution/*.sha256
+
+# build/recovery artifacts (never commit)
+task-artifacts/
+recovery/
+artifacts/
+*.tsbuildinfo
+src-tauri/target/
+target/
