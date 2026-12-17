@@ -8,7 +8,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 /** localStorage keys: the BlueCloud notes-sync preference and last result. */
 export const BLUECLOUD_NOTES_SYNC_PREF_KEY = 'aieb_bluecloud_notes_sync';
 export const BLUECLOUD_NOTES_LAST_SYNC_KEY = 'aieb_bluecloud_notes_last_sync';
-export const BLUECLOUD_NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+export const BLUECLOUD_NOTES_SYNC_INTERVAL_MS = 30 * 60 * 1000;
 
 /** Notes sync is ON by default once the user is signed in to BlueCloud. */
 export const isBlueCloudNotesSyncEnabled = (): boolean => {

@@ -717,6 +717,57 @@ pub fn growth_get_village_state(
     Ok(build_village_state(local_hour, skill_name))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SecomStudentProfile {
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub university: String,
+    #[serde(default)]
+    pub department: String,
+    #[serde(default)]
+    pub grade: String,
+    #[serde(default)]
+    pub completed_semesters: u32,
+    #[serde(default)]
+    pub vision_summary: String,
+    #[serde(default)]
+    pub career_goals: String,
+    #[serde(default)]
+    pub school_portal_url: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+pub fn read_secom_profile_from_candidates(paths: &[PathBuf]) -> SecomStudentProfile {
+    for path in paths {
+        if let Ok(raw) = fs::read_to_string(path) {
+            if let Ok(mut parsed) = serde_json::from_str::<SecomStudentProfile>(&raw) {
+                parsed.available = true;
+                return parsed;
+            }
+        }
+    }
+    SecomStudentProfile::default()
+}
+
+#[command]
+pub fn growth_read_secom_profile() -> Result<SecomStudentProfile, String> {
+    let mut candidates = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        candidates.push(base.join("secom-career-desk").join("secom-core").join("student_vision_profile.json"));
+        candidates.push(base.join("Secom Career Desk").join("secom-core").join("student_vision_profile.json"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let base = PathBuf::from(home).join("Library").join("Application Support");
+        candidates.push(base.join("secom-career-desk").join("secom-core").join("student_vision_profile.json"));
+        candidates.push(base.join("Secom Career Desk").join("secom-core").join("student_vision_profile.json"));
+    }
+    Ok(read_secom_profile_from_candidates(&candidates))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

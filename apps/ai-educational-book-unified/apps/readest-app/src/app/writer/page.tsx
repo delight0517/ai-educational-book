@@ -6,6 +6,9 @@ import { isTauriAppPlatform } from '@/services/environment';
 import { useTranslation } from '@/hooks/useTranslation';
 import {
   createBookDocument,
+  canMoveBookDocument,
+  listBookPages,
+  moveBookDocument,
   importBookMarkdownDocument,
   loadBookWorkspace,
   saveBookWorkspace,
@@ -23,6 +26,7 @@ import SettingsDialog from '@/components/settings/SettingsDialog';
 import StenoPanel from '@/components/steno/StenoPanel';
 import OnlyChatMiniPanel from '@/components/chat/OnlyChatMiniPanel';
 import GoogleDriveSyncModal from '@/components/sync/GoogleDriveSyncModal';
+import { reconcileBookSync } from '@/services/sync/bookWorkspaceSync';
 import NotionFloatingToolbar, {
   type FormatType,
   type FloatingToolbarPosition,
@@ -48,6 +52,7 @@ import WriterReaderBooksList from '@/components/writer/WriterReaderBooksList';
 import GrowthSkillTreeDrawer, { type SkillNode } from '@/components/writer/GrowthSkillTreeDrawer';
 import ForestVillage3DModal, { type VillageSkillTreeItem } from '@/components/writer/ForestVillage3DModal';
 import WriterImageStrip from '@/components/writer/WriterImageStrip';
+import WysiwygBodyEditor, { type WysiwygBodyEditorHandle } from '@/components/writer/WysiwygBodyEditor';
 import { compactImageTokens, expandImageTokens } from '@/lib/writerImageTokens';
 import { invoke } from '@tauri-apps/api/core';
 import {
@@ -247,10 +252,11 @@ export default function WriterPage() {
   // Sliding side and top extension panel states (우측 분할 화면 강제 방지: 기본 단일 페이지 집필)
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
-  const [topHeaderExpanded, setTopHeaderExpanded] = useState(true);
+  const [topHeaderExpanded, setTopHeaderExpanded] = useState(false);
   const [deskWidth, setDeskWidth] = useState<DeskWidth>('normal');
-  const [backdropTheme, setBackdropTheme] = useState<BackdropTheme>('dune');
+  const [backdropTheme, setBackdropTheme] = useState<BackdropTheme>('dark');
   const [rightPanelTab, setRightPanelTab] = useState<'preview' | 'stats' | 'steno' | 'chat'>('chat');
+  const [isChatImmersive, setIsChatImmersive] = useState(false);
   const [ploverRunning, setPloverRunning] = useState<boolean | null>(null);
   const [documentSearch, setDocumentSearch] = useState('');
   const [scratchpad, setScratchpad] = useState('');
@@ -445,6 +451,7 @@ export default function WriterPage() {
   const liveBodyRef = useRef<string>('');
   const liveTitleRef = useRef<string>('');
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const wysiwygEditorRef = useRef<WysiwygBodyEditorHandle>(null);
   const isBodyComposingRef = useRef(false);
   const isTitleComposingRef = useRef(false);
   const uiSyncBodyTimerRef = useRef<number | null>(null);
@@ -621,6 +628,37 @@ export default function WriterPage() {
     setWorkspace(next);
   }, []);
 
+  const applySyncedWorkspace = useCallback((snapshot: BookWorkspace, incoming: BookWorkspace) => {
+    let current = workspaceRef.current;
+    if (!current) return;
+    const active = current.documents.find((doc) => doc.id === current?.activeId);
+    if (active) {
+      const title = titleInputRef.current?.value ?? active.title;
+      const body = bodyTextareaRef.current?.value;
+      if (title !== active.title || (body !== undefined && body !== compactImageTokens(active.body))) {
+        current = updateBookDocument(current, active.id, {
+          title,
+          body: body === undefined ? active.body : expandImageTokens(body),
+          fileDirty: Boolean(active.filePath),
+        });
+      }
+    }
+    const merged = reconcileBookSync(snapshot, current, incoming);
+    if (merged.documents.every((doc, index) => doc === workspaceRef.current?.documents[index]) &&
+        merged.documents.length === workspaceRef.current?.documents.length) return;
+    const next = merged.documents.find((doc) => doc.id === merged.activeId);
+    const previous = current.documents.find((doc) => doc.id === current?.activeId);
+    if (next && previous && (next.body !== previous.body || next.title !== previous.title)) {
+      liveBodyRef.current = next.body;
+      liveTitleRef.current = next.title;
+      setLiveBody(next.body);
+      setLiveTitle(next.title);
+      if (bodyTextareaRef.current) bodyTextareaRef.current.value = compactImageTokens(next.body);
+      if (titleInputRef.current) titleInputRef.current.value = next.title;
+    }
+    installWorkspace(merged);
+  }, [installWorkspace]);
+
   const enqueueSave = useCallback((snapshot: BookWorkspace) => {
     const operation = saveQueue.current.catch(() => undefined).then(() => saveBookWorkspace(snapshot));
     saveQueue.current = operation.catch(() => undefined);
@@ -659,10 +697,11 @@ export default function WriterPage() {
         void getGoogleDriveSyncStatus().then((status) => {
           if (status.connected && isGoogleDriveAutoSyncEnabled()) {
             setDriveSyncState((prev) => ({ ...prev, isSyncing: true }));
-            void syncBookWorkspaceWithGoogleDrive(initialWorkspace)
+            const syncWorkspace = workspaceRef.current ?? initialWorkspace;
+            void syncBookWorkspaceWithGoogleDrive(syncWorkspace)
               .then((result) => {
                 if (!cancelled) {
-                  installWorkspace(result.workspace);
+                  applySyncedWorkspace(syncWorkspace, result.workspace);
                   setDriveSyncState((prev) => ({
                     ...prev,
                     isSyncing: false,
@@ -697,6 +736,7 @@ export default function WriterPage() {
         setDriveSyncState((prev) => ({ ...prev, isSyncing: true }));
         void syncBookWorkspaceWithGoogleDrive(ws)
           .then((res) => {
+            applySyncedWorkspace(ws, res.workspace);
             setDriveSyncState((prev) => ({
               ...prev,
               isSyncing: false,
@@ -709,7 +749,7 @@ export default function WriterPage() {
           });
       }, 3500);
     },
-    [driveSyncState.connected],
+    [driveSyncState.connected, applySyncedWorkspace],
   );
 
   useEffect(() => {
@@ -1064,156 +1104,14 @@ export default function WriterPage() {
     [activeDocument?.title, commitBodyChange, commitTitleChange, recordHistorySnapshot, showHistoryFeedback],
   );
 
-  const handleBodyInput = useCallback(
-    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const val = expandImageTokens(event.target.value);
-      liveBodyRef.current = val;
-      const currentDocId = workspaceRef.current?.activeId;
-      const currentTitle = titleInputRef.current?.value ?? liveTitleRef.current;
-
-      // 1. Leading + 600ms throttled mirror (prevents blocking localStorage IPC on every keystroke)
-      if (currentDocId) {
-        writeEmergencyMirror(currentDocId, currentTitle, val);
-      }
-
-      // 2. Debounced undo/redo history recording during continuous typing
-      if (historyDebounceTimerRef.current) window.clearTimeout(historyDebounceTimerRef.current);
-      historyDebounceTimerRef.current = window.setTimeout(() => {
-        recordHistorySnapshot(titleInputRef.current?.value ?? liveTitleRef.current, liveBodyRef.current, '타이핑 편집');
-      }, 700);
-
-      // 3. Defer React UI state updates (metrics/sidebar) so keystrokes render with zero React tree cost
-      if (uiSyncBodyTimerRef.current) window.clearTimeout(uiSyncBodyTimerRef.current);
-      uiSyncBodyTimerRef.current = window.setTimeout(() => {
-        uiSyncBodyTimerRef.current = null;
-        startTransition(() => {
-          setLiveBody(liveBodyRef.current);
-        });
-      }, 220);
-
-      // 4. Debounce heavy IndexedDB workspace clone + save outside the active typing burst
-      if (syncBodyTimerRef.current) window.clearTimeout(syncBodyTimerRef.current);
-      syncBodyTimerRef.current = window.setTimeout(() => {
-        syncBodyTimerRef.current = null;
-        commitBodyChange(liveBodyRef.current);
-      }, isBodyComposingRef.current ? 500 : 450);
-    },
-    [commitBodyChange, recordHistorySnapshot],
-  );
-
-  const handleBodyBlur = useCallback(() => {
-    if (uiSyncBodyTimerRef.current) {
-      window.clearTimeout(uiSyncBodyTimerRef.current);
-      uiSyncBodyTimerRef.current = null;
-    }
-    if (syncBodyTimerRef.current) {
-      window.clearTimeout(syncBodyTimerRef.current);
-      syncBodyTimerRef.current = null;
-    }
-    const val = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
-    liveBodyRef.current = val;
-    setLiveBody(val);
-    commitBodyChange(val);
-    const activeId = workspaceRef.current?.activeId;
-    if (activeId) {
-      writeEmergencyMirror(activeId, titleInputRef.current?.value ?? liveTitleRef.current, val);
-      flushEmergencyMirror(activeId);
-    }
-  }, [commitBodyChange]);
-
-  const handleBodyCompositionStart = useCallback(() => {
-    isBodyComposingRef.current = true;
-  }, []);
-
-  const handleBodyCompositionEnd = useCallback(
-    (event: React.CompositionEvent<HTMLTextAreaElement>) => {
-      isBodyComposingRef.current = false;
-      const val = expandImageTokens(event.currentTarget.value);
-      liveBodyRef.current = val;
-      const currentDocId = workspaceRef.current?.activeId;
-      const currentTitle = titleInputRef.current?.value ?? liveTitleRef.current;
-      if (currentDocId) {
-        writeEmergencyMirror(currentDocId, currentTitle, val);
-        recordHistorySnapshot(currentTitle, val, '한글 입력');
-      }
-      if (uiSyncBodyTimerRef.current) window.clearTimeout(uiSyncBodyTimerRef.current);
-      uiSyncBodyTimerRef.current = window.setTimeout(() => {
-        uiSyncBodyTimerRef.current = null;
-        startTransition(() => {
-          setLiveBody(liveBodyRef.current);
-        });
-      }, 180);
-      if (syncBodyTimerRef.current) window.clearTimeout(syncBodyTimerRef.current);
-      syncBodyTimerRef.current = window.setTimeout(() => {
-        syncBodyTimerRef.current = null;
-        commitBodyChange(liveBodyRef.current);
-      }, 450);
-    },
-    [commitBodyChange, recordHistorySnapshot],
-  );
-
-  // Notion-style text selection detection & floating bubble position (no-op fast path while typing)
-  const handleBodySelect = useCallback((e: React.SyntheticEvent<HTMLTextAreaElement>) => {
-    const textarea = e.currentTarget;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    if (start !== end) {
-      hasSelectionRef.current = true;
-      setSelectedSnippet(textarea.value.slice(start, end));
-    } else if (hasSelectionRef.current || floatingToolbarOpenRef.current) {
-      hasSelectionRef.current = false;
-      floatingToolbarOpenRef.current = false;
-      setSelectedSnippet('');
-      setFloatingToolbarPos(null);
-    }
-  }, []);
-
-  const handleBodyMouseUp = useCallback((e: React.MouseEvent<HTMLTextAreaElement>) => {
-    const textarea = e.currentTarget;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    if (start !== end) {
-      hasSelectionRef.current = true;
-      floatingToolbarOpenRef.current = true;
-      setSelectedSnippet(textarea.value.slice(start, end));
-      setFloatingToolbarPos({
-        top: e.clientY - 52,
-        left: Math.max(10, e.clientX - 100),
-      });
-    } else if (hasSelectionRef.current || floatingToolbarOpenRef.current) {
-      hasSelectionRef.current = false;
-      floatingToolbarOpenRef.current = false;
-      setSelectedSnippet('');
-      setFloatingToolbarPos(null);
-    }
-  }, []);
-
-  const handleBodyKeyUp = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.shiftKey) {
-      const textarea = e.currentTarget;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      if (start !== end) {
-        hasSelectionRef.current = true;
-        floatingToolbarOpenRef.current = true;
-        setSelectedSnippet(textarea.value.slice(start, end));
-        const rect = textarea.getBoundingClientRect();
-        setFloatingToolbarPos({
-          top: Math.max(10, rect.top + 20),
-          left: Math.max(10, rect.left + 40),
-        });
-        return;
-      }
-    }
-    if (!e.shiftKey && !e.ctrlKey && !e.metaKey && floatingToolbarOpenRef.current) {
-      floatingToolbarOpenRef.current = false;
-      setFloatingToolbarPos(null);
-    }
-  }, []);
 
   // Notion-style formatting engine (Bold, Italic, Underline, Strike, Highlighter colors, Headings, Lists, Quotes)
   const handleApplyFormat = useCallback(
     (format: FormatType) => {
+      if (wysiwygEditorRef.current) {
+        wysiwygEditorRef.current.applyFormat(format);
+        return;
+      }
       const textarea = bodyTextareaRef.current;
       if (!textarea) return;
 
@@ -1918,6 +1816,9 @@ export default function WriterPage() {
                 ← 서재로
               </button>
               <h1 className='me-1 text-base font-bold tracking-tight md:text-lg'>내 책 원고</h1>
+              <button type='button' className='btn btn-sm btn-outline sm:hidden' onClick={() => setIsDriveModalOpen(true)} aria-label='Google Drive 동기화'>
+                <CloudSyncIcon size={15} /> 동기화
+              </button>
 
               <label className='sr-only' htmlFor='writer-book-select'>
                 책 원고 선택
@@ -2247,6 +2148,9 @@ export default function WriterPage() {
                 <PanelRightIcon size={13} />
                 <span>{rightPanelOpen ? '도구 닫기' : '도구'}</span>
               </button>
+              <button type='button' className='btn btn-xs btn-outline sm:hidden' onClick={() => setIsDriveModalOpen(true)} aria-label='Google Drive 동기화'>
+                <CloudSyncIcon size={13} /> 동기화
+              </button>
               {/* Grouped Header Actions: View/Tools & Publish/Share */}
               <div className='relative z-[70]'>
                 <button
@@ -2552,12 +2456,12 @@ export default function WriterPage() {
 
               {/* Manuscript List */}
               <div className='flex-1 min-h-0 space-y-1.5 overflow-y-auto pe-1'>
-                {filteredDocuments.map((doc) => {
+                {listBookPages(workspace?.documents || []).filter(({ document }) => filteredDocuments.some((doc) => doc.id === document.id)).map(({ document: doc, depth }) => {
                   const isSelected = doc.id === workspace?.activeId;
                   const previewSnippet = doc.body.trim().slice(0, 50).replace(/\n/g, ' ');
                   return (
+                    <div key={doc.id} style={{ marginInlineStart: Math.min(depth, 8) * 12 }}>
                     <button
-                      key={doc.id}
                       type='button'
                       onClick={() => selectBook(doc.id)}
                       className={`w-full text-start rounded-xl p-3 transition-all ${
@@ -2580,6 +2484,16 @@ export default function WriterPage() {
                         <span>{doc.filePath ? '📄 로컬 파일' : '💾 인앱 저장'}</span>
                       </div>
                     </button>
+                    <select className='select select-xs w-full' aria-label={`페이지 이동 ${doc.title}`} value={doc.parentId || ''}
+                      onChange={(event) => {
+                        if (workspace) installWorkspace(moveBookDocument(workspace, doc.id, event.target.value || null));
+                      }}>
+                      <option value=''>루트 페이지</option>
+                      {(workspace?.documents || []).filter((parent) => canMoveBookDocument(workspace!, doc.id, parent.id)).map((parent) => (
+                        <option key={parent.id} value={parent.id}>{parent.title || '제목 없는 책'} 아래로 이동</option>
+                      ))}
+                    </select>
+                    </div>
                   );
                 })}
               </div>
@@ -2637,11 +2551,13 @@ export default function WriterPage() {
         )}
 
         {/* ----------------- CENTER WRITING DESK (코너링 원천 방지 중앙 집필대) ----------------- */}
-        <section className='relative z-10 flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto p-3 md:p-6'>
+        <section
+          data-testid='writer-desk-scroller'
+          className='relative z-10 flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto p-3 md:p-6'
+        >
           {activeDocument ? (
             <div
-              className={`flex min-h-full w-full flex-col rounded-2xl border transition-colors duration-150 ${activeTheme.deskClass} ${DESK_WIDTH_CLASSES[deskWidth]}`}
-              style={{ contain: 'layout style' }}
+              className={`flex min-h-full w-full shrink-0 flex-col rounded-2xl border transition-colors duration-150 ${activeTheme.deskClass} ${DESK_WIDTH_CLASSES[deskWidth]}`}
             >
               {/* Desk Top Tab & Controls */}
               {brunchBatchState.status !== 'idle' && (
@@ -3086,6 +3002,15 @@ export default function WriterPage() {
                   </div>
                   <button
                     type='button'
+                    onClick={() => setIsNightStarOpen(true)}
+                    className='btn btn-xs gap-1 bg-zinc-900 text-amber-200 hover:bg-black border border-amber-400/40 font-bold'
+                    title='밤하늘 별빛 집중 글쓰기 모드 (검은 화면 · 등불 집중)'
+                  >
+                    <span>🌙</span>
+                    <span>밤하늘 글쓰기</span>
+                  </button>
+                  <button
+                    type='button'
                     onClick={() => setIsBlueCloudModalOpen(true)}
                     className={`btn btn-xs gap-1 ${
                       blueCloudSession
@@ -3139,7 +3064,7 @@ export default function WriterPage() {
 
               {/* Desk Main Body */}
               {viewMode === 'all-auto' ? (
-                <div className='flex-1 overflow-y-auto bg-[#181512] p-5 md:p-8'>
+                <div className='flex-auto bg-[#181512] p-5 md:p-8'>
                   <div className='max-w-4xl mx-auto space-y-4'>
                     <AllAutoRecallMinigame
                       notes={[
@@ -3201,7 +3126,7 @@ export default function WriterPage() {
                   onOpenBlueCloudLogin={() => setIsBlueCloudModalOpen(true)}
                 />
               ) : viewMode === 'read' || viewMode === 'edit' ? (
-                <div className='flex min-h-[500px] flex-1 flex-col'>
+                <div className='flex min-h-[500px] flex-auto flex-col'>
                   {/* Notion Top Quick Format Ribbon */}
                   <NotionTopRibbon
                     onApplyFormat={handleApplyFormat}
@@ -3221,7 +3146,7 @@ export default function WriterPage() {
                     onChangeZoom={handleChangeZoom}
                   />
 
-                  <div className='flex flex-1 flex-col p-5 md:p-8 relative' style={{ contain: 'layout style' }}>
+                  <div className='flex flex-auto flex-col p-5 md:p-8 relative'>
                     <label className='sr-only' htmlFor='writer-title'>
                       책 제목
                     </label>
@@ -3267,117 +3192,45 @@ export default function WriterPage() {
                     <label className='sr-only' htmlFor='writer-body'>
                       책 본문
                     </label>
-                    <textarea
+                    <WysiwygBodyEditor
                       id='writer-body'
-                      ref={bodyTextareaRef}
+                      ref={wysiwygEditorRef}
+                      value={compactImageTokens(liveBody)}
                       readOnly={sharedNoteSession?.docId === activeDocument.id && sharedNoteSession.permission === 'read'}
-                      className='min-h-[420px] flex-1 resize-none bg-transparent text-base md:text-lg leading-relaxed outline-none placeholder:opacity-30 font-sans'
-                      defaultValue={compactImageTokens(activeDocument.body)}
-                      onChange={handleBodyInput}
-                      onBlur={handleBodyBlur}
-                      onSelect={handleBodySelect}
-                      onMouseUp={handleBodyMouseUp}
-                      onKeyUp={handleBodyKeyUp}
-                      onCompositionStart={handleBodyCompositionStart}
-                      onCompositionEnd={handleBodyCompositionEnd}
-                      onPaste={(event) => {
-                        const items = Array.from(event.clipboardData?.items ?? []);
-                        const imageFiles = items
-                          .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-                          .map((item) => item.getAsFile())
-                          .filter((file): file is File => Boolean(file));
-                        const fallbackFiles = Array.from(event.clipboardData?.files ?? []).filter((file) =>
-                          file.type.startsWith('image/')
-                        );
-                        const files = imageFiles.length > 0 ? imageFiles : fallbackFiles;
-                        if (files.length === 0) return;
-                        event.preventDefault();
-                        const textarea = bodyTextareaRef.current;
-                        if (!textarea) return;
-                        void Promise.all(
-                          files.map(
-                            (file) =>
-                              new Promise<string>((resolve) => {
-                                const reader = new FileReader();
-                                reader.onload = () => {
-                                  const result = typeof reader.result === 'string' ? reader.result : '';
-                                  if (result && isTauriAppPlatform()) {
-                                    void invoke('studio_save_image_asset', {
-                                      dataUrl: result,
-                                      sourceKind: 'paste',
-                                      preferredName: file.name || 'pasted_image',
-                                    }).catch(() => {});
-                                  }
-                                  resolve(result ? `![${file.name || 'image'}](${result})` : '');
-                                };
-                                reader.onerror = () => resolve('');
-                                reader.readAsDataURL(file);
-                              })
-                          )
-                        ).then((snippets) => {
-                          const valid = snippets.filter(Boolean);
-                          if (valid.length === 0) return;
-                          const insertText = `\n${valid.join('\n')}\n`;
-                          const start = textarea.selectionStart ?? textarea.value.length;
-                          const end = textarea.selectionEnd ?? textarea.value.length;
-                          textarea.setRangeText(compactImageTokens(insertText), start, end, 'end');
-                          textarea.dispatchEvent(new Event('input', { bubbles: true }));
-                        });
+                      className='min-h-[420px] flex-auto bg-transparent text-base md:text-lg leading-relaxed outline-none font-sans'
+                      style={{
+                        fontSize: `${(16 * editorZoomPercent) / 100}px`,
                       }}
-                      onDragOver={(event) => {
-                        if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
-                          event.preventDefault();
+                      placeholder='여기에 자유롭게 글을 작성하세요. Ctrl+B(굵게), Ctrl+U(밑줄), Ctrl+I(기울임), Ctrl+H(형광펜)이 읽기 화면처럼 바로 적용됩니다.'
+                      onChangeMarkdown={(nextMd) => {
+                        const expanded = expandImageTokens(nextMd);
+                        liveBodyRef.current = expanded;
+                        setLiveBody(expanded);
+                        commitBodyChange(expanded);
+                      }}
+                      onBlurMarkdown={(nextMd) => {
+                        const expanded = expandImageTokens(nextMd);
+                        liveBodyRef.current = expanded;
+                        setLiveBody(expanded);
+                        commitBodyChange(expanded);
+                      }}
+                      onSelectionChange={(text, rect) => {
+                        setSelectedSnippet(text);
+                        hasSelectionRef.current = Boolean(text);
+                        if (text && rect) {
+                          setFloatingToolbarPos({
+                            top: Math.max(8, rect.top - 48),
+                            left: Math.max(16, rect.left),
+                          });
+                        } else {
+                          setFloatingToolbarPos(null);
                         }
                       }}
-                      onDrop={(event) => {
-                        const files = Array.from(event.dataTransfer?.files ?? []).filter((file) =>
-                          file.type.startsWith('image/')
-                        );
-                        if (files.length === 0) return;
-                        event.preventDefault();
-                        const textarea = bodyTextareaRef.current;
-                        if (!textarea) return;
-                        void Promise.all(
-                          files.map(
-                            (file) =>
-                              new Promise<string>((resolve) => {
-                                const reader = new FileReader();
-                                reader.onload = () => {
-                                  const result = typeof reader.result === 'string' ? reader.result : '';
-                                  if (result && isTauriAppPlatform()) {
-                                    void invoke('studio_save_image_asset', {
-                                      dataUrl: result,
-                                      sourceKind: 'paste',
-                                      preferredName: file.name || 'pasted_image',
-                                    }).catch(() => {});
-                                  }
-                                  resolve(result ? `![${file.name || 'image'}](${result})` : '');
-                                };
-                                reader.onerror = () => resolve('');
-                                reader.readAsDataURL(file);
-                              })
-                          )
-                        ).then((snippets) => {
-                          const valid = snippets.filter(Boolean);
-                          if (valid.length === 0) return;
-                          const insertText = `\n${valid.join('\n')}\n`;
-                          const start = textarea.selectionStart ?? textarea.value.length;
-                          const end = textarea.selectionEnd ?? textarea.value.length;
-                          textarea.setRangeText(compactImageTokens(insertText), start, end, 'end');
-                          textarea.dispatchEvent(new Event('input', { bubbles: true }));
-                        });
+                      onCompositionStart={() => {
+                        isBodyComposingRef.current = true;
                       }}
-                      placeholder={
-                        '여기에 자유롭게 글을 작성하세요. 노션처럼 텍스트를 드래그하면 볼드체(B), 형광펜(🖍️), 밑줄(U), 제목(H1/H2), 인용구 등을 바로 적용할 수 있습니다.'
-                      }
-                      spellCheck={false}
-                      autoComplete='off'
-                      autoCorrect='off'
-                      autoCapitalize='off'
-                      style={{
-                        imeMode: 'active',
-                        caretColor: 'currentColor',
-                        fontSize: `${(16 * editorZoomPercent) / 100}px`,
+                      onCompositionEnd={() => {
+                        isBodyComposingRef.current = false;
                       }}
                     />
 
@@ -3448,7 +3301,9 @@ export default function WriterPage() {
 
         {/* ----------------- RIGHT SLIDING PANEL (Only Chat AI & 집필 도구함) ----------------- */}
         <aside
-          className={`relative z-20 flex shrink-0 flex-col overflow-hidden border-s transition-all duration-300 ease-in-out ${
+          className={`relative ${
+            isChatImmersive && rightPanelTab === 'chat' ? 'z-[90]' : 'z-20'
+          } flex shrink-0 flex-col overflow-hidden border-s transition-all duration-300 ease-in-out ${
             activeTheme.wingClass
           } ${rightPanelOpen ? 'w-96 md:w-[440px] shadow-2xl' : 'w-0 border-transparent shadow-none'}`}
         >
@@ -3604,6 +3459,7 @@ export default function WriterPage() {
                     manuscriptBody={deferredContent}
                     onApplyRevision={handleApplyAiRevision}
                     onClose={() => setRightPanelTab('preview')}
+                    onImmersiveChange={setIsChatImmersive}
                   />
                 </div>
               )}
@@ -3647,8 +3503,12 @@ export default function WriterPage() {
         isOpen={isDriveModalOpen}
         onClose={() => setIsDriveModalOpen(false)}
         workspace={workspace}
-        onWorkspaceSynced={(merged) => {
-          installWorkspace(merged);
+        prepareSync={async () => {
+          if (!(await flushSave()) || !workspaceRef.current) throw new Error('원고를 먼저 저장해 주세요.');
+          return workspaceRef.current;
+        }}
+        onWorkspaceSynced={(snapshot, merged) => {
+          applySyncedWorkspace(snapshot, merged);
           setDriveSyncState((prev) => ({
             ...prev,
             lastSyncedAt: new Date().toLocaleTimeString(),

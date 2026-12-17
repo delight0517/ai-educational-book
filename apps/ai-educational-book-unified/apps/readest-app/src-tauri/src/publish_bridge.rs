@@ -47,6 +47,23 @@ pub struct SecomPublishContractProbe {
     pub contract_approved: bool,
     pub state: String,
     pub endpoint_type: Option<String>,
+    #[serde(default)]
+    pub bridge_ready: bool,
+    #[serde(default)]
+    pub bridge_port: Option<u16>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecomPublishHandoffResult {
+    pub ok: bool,
+    pub handoff_id: String,
+    pub status: String,
+    pub destination: String,
+    pub canonical_url: String,
+    pub idempotency_key: String,
+    pub idempotent_hit: bool,
     pub message: String,
 }
 
@@ -381,10 +398,71 @@ pub async fn probe_3f_browser_connection() -> Result<ThreeFConnectionProbe, Stri
     .map_err(|e| format!("3F 연결 상태 확인 오류: {e}"))?
 }
 
+pub fn secom_user_data_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let base = PathBuf::from(appdata);
+        dirs.push(base.join("secom-career-desk-live"));
+        dirs.push(base.join("secom-career-desk"));
+        dirs.push(base.join("Secom Career Desk"));
+    }
+    dirs.push(local_app_data().join("secom-career-desk"));
+    dirs
+}
+
+pub fn discover_secom_bridge_in_dirs(dirs: &[PathBuf]) -> Option<(u16, String)> {
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut candidates: Vec<(std::time::SystemTime, u16, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            if !file_name.starts_with("secom-agent-bridge-") || !file_name.ends_with(".json") {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let port = val.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+            let token = val
+                .get("token")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            if port == 0 || token.is_empty() || !tcp_port_open(port) {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            candidates.push((modified, port, token));
+        }
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        if let Some((_, port, token)) = candidates.into_iter().next() {
+            return Some((port, token));
+        }
+    }
+    None
+}
+
 pub fn probe_secom_contract_from_paths(
     exe_exists: bool,
     manifest_paths: &[PathBuf],
 ) -> SecomPublishContractProbe {
+    probe_secom_contract_from_paths_with_bridge(exe_exists, manifest_paths, None)
+}
+
+pub fn probe_secom_contract_from_paths_with_bridge(
+    exe_exists: bool,
+    manifest_paths: &[PathBuf],
+    bridge_port: Option<u16>,
+) -> SecomPublishContractProbe {
+    let bridge_ready = bridge_port.is_some();
     for path in manifest_paths {
         if let Ok(raw) = fs::read_to_string(path) {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -403,7 +481,13 @@ pub fn probe_secom_contract_from_paths(
                         contract_approved: true,
                         state: "ready".to_string(),
                         endpoint_type,
-                        message: "Secom Career Desk 웹 포스팅 핸드오프 계약이 확인되었습니다.".to_string(),
+                        bridge_ready,
+                        bridge_port,
+                        message: if bridge_ready {
+                            "Secom Career Desk 웹 포스팅 핸드오프 계약 및 로컬 브리지가 연결되었습니다.".to_string()
+                        } else {
+                            "Secom Career Desk 웹 포스팅 계약이 승인되었으나 앱 로컬 브리지가 현재 실행 중이지 않습니다.".to_string()
+                        },
                     };
                 }
             }
@@ -416,6 +500,8 @@ pub fn probe_secom_contract_from_paths(
             contract_approved: false,
             state: "contract_pending".to_string(),
             endpoint_type: None,
+            bridge_ready,
+            bridge_port,
             message: "Secom Career Desk가 설치되어 있으나, 승인된 웹 포스팅 IPC/API 계약이 아직 구성되지 않았습니다. 테스트/초안 모드에서 페이로드만 안전하게 준비할 수 있습니다.".to_string(),
         }
     } else {
@@ -424,6 +510,8 @@ pub fn probe_secom_contract_from_paths(
             contract_approved: false,
             state: "not_installed".to_string(),
             endpoint_type: None,
+            bridge_ready: false,
+            bridge_port: None,
             message: "Secom Career Desk가 설치되어 있지 않으며 승인된 포스팅 계약이 없습니다.".to_string(),
         }
     }
@@ -436,18 +524,148 @@ pub async fn probe_secom_publish_contract() -> Result<SecomPublishContractProbe,
             .join("Programs")
             .join("secom-career-desk")
             .join("Secom Career Desk.exe")
-            .exists();
-        let mut manifests = Vec::new();
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            let base = PathBuf::from(appdata);
-            manifests.push(base.join("secom-career-desk").join("publish_contract.json"));
-            manifests.push(base.join("Secom Career Desk").join("publish_contract.json"));
-        }
-        manifests.push(local_app_data().join("secom-career-desk").join("publish_contract.json"));
-        Ok(probe_secom_contract_from_paths(exe_exists, &manifests))
+            .exists()
+            || local_app_data()
+                .join("Programs")
+                .join("secom-career-desk-live")
+                .join("Secom Career Desk.exe")
+                .exists();
+        let dirs = secom_user_data_dirs();
+        let manifests: Vec<PathBuf> = dirs
+            .iter()
+            .map(|d| d.join("publish_contract.json"))
+            .collect();
+        let bridge_port = discover_secom_bridge_in_dirs(&dirs).map(|(p, _)| p);
+        Ok(probe_secom_contract_from_paths_with_bridge(
+            exe_exists,
+            &manifests,
+            bridge_port,
+        ))
     })
     .await
     .map_err(|e| format!("Secom 포스팅 계약 확인 오류: {e}"))?
+}
+
+pub async fn handoff_post_to_secom_via_base(
+    base_url: &str,
+    token: &str,
+    idempotency_key: String,
+    doc_id: String,
+    title: String,
+    subtitle: String,
+    body: String,
+    platform: String,
+    target_url: Option<String>,
+) -> Result<SecomPublishHandoffResult, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("Secom HTTP 클라이언트 생성 실패: {e}"))?;
+    let endpoint = format!("{}/v1/publish-handoff", base_url.trim_end_matches('/'));
+    let payload = serde_json::json!({
+        "idempotencyKey": idempotency_key,
+        "docId": doc_id,
+        "title": title,
+        "subtitle": subtitle,
+        "body": body,
+        "platform": platform,
+        "targetUrl": target_url.unwrap_or_default(),
+        "draftOnly": true,
+        "sourceApp": "aieb",
+    });
+
+    let resp = client
+        .post(&endpoint)
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Secom Career Desk 브리지 요청 실패: {e}"))?;
+
+    let status_code = resp.status();
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Secom Career Desk 응답 파싱 실패: {e}"))?;
+
+    if !status_code.is_success() {
+        let err_msg = json
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Secom Career Desk 핸드오프 거부");
+        return Err(format!("Secom 핸드오프 실패 ({status_code}): {err_msg}"));
+    }
+
+    Ok(SecomPublishHandoffResult {
+        ok: json.get("ok").and_then(|v| v.as_bool()).unwrap_or(true),
+        handoff_id: json
+            .get("handoffId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        status: json
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft_staged")
+            .to_string(),
+        destination: json
+            .get("destination")
+            .and_then(|v| v.as_str())
+            .unwrap_or("secom_desk")
+            .to_string(),
+        canonical_url: json
+            .get("canonicalUrl")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        idempotency_key: json
+            .get("idempotencyKey")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        idempotent_hit: json
+            .get("idempotentHit")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        message: json
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Secom Career Desk 핸드오프 완료")
+            .to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn handoff_post_to_secom(
+    idempotency_key: String,
+    doc_id: String,
+    title: String,
+    subtitle: String,
+    body: String,
+    platform: Option<String>,
+    target_url: Option<String>,
+) -> Result<SecomPublishHandoffResult, String> {
+    let (port, token) = tokio::task::spawn_blocking(move || {
+        let dirs = secom_user_data_dirs();
+        discover_secom_bridge_in_dirs(&dirs)
+            .ok_or_else(|| "Secom Career Desk 로컬 브리지가 실행 중이지 않습니다. Secom Career Desk를 먼저 실행한 뒤 다시 시도하세요.".to_string())
+    })
+    .await
+    .map_err(|e| format!("Secom 브리지 탐색 오류: {e}"))??;
+
+    let base_url = format!("http://127.0.0.1:{port}");
+    handoff_post_to_secom_via_base(
+        &base_url,
+        &token,
+        idempotency_key,
+        doc_id,
+        title,
+        subtitle,
+        body,
+        platform.unwrap_or_else(|| "secom_desk".to_string()),
+        target_url,
+    )
+    .await
 }
 
 fn normalize_publish_platform(platform: &str) -> &'static str {
@@ -1313,5 +1531,62 @@ mod tests {
         assert_eq!(ready.endpoint_type.as_deref(), Some("local_ipc"));
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_handoff_post_to_secom_via_base_roundtrip() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(req.contains("POST /v1/publish-handoff HTTP/1.1"));
+            assert!(req.to_ascii_lowercase().contains("authorization: bearer secom-test-token"));
+            assert!(req.contains("\"sourceApp\":\"aieb\""));
+
+            let body = serde_json::json!({
+                "ok": true,
+                "handoffId": "sh_112233445566",
+                "status": "draft_staged",
+                "destination": "secom_desk",
+                "canonicalUrl": "secom://draft-handoff/sh_112233445566",
+                "idempotencyKey": "doc-1:secom_desk:abc",
+                "idempotentHit": false,
+                "message": "Secom Career Desk에 완성 도서 포스팅 초안 페이로드가 안전하게 전달되었습니다."
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let res = rt
+            .block_on(handoff_post_to_secom_via_base(
+                &format!("http://127.0.0.1:{port}"),
+                "secom-test-token",
+                "doc-1:secom_desk:abc".to_string(),
+                "doc-1".to_string(),
+                "도서 제목".to_string(),
+                "부제".to_string(),
+                "본문".to_string(),
+                "secom_desk".to_string(),
+                None,
+            ))
+            .unwrap();
+
+        assert!(res.ok);
+        assert_eq!(res.handoff_id, "sh_112233445566");
+        assert_eq!(res.status, "draft_staged");
+        assert_eq!(res.canonical_url, "secom://draft-handoff/sh_112233445566");
+        handle.join().unwrap();
     }
 }

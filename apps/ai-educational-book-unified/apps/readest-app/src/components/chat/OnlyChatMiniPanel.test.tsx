@@ -1,4 +1,3 @@
-import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -39,28 +38,40 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
     cleanup();
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
-    mockCheckStatus.mockResolvedValue({ connected: true, serviceName: 'Only Chat', url: 'http://127.0.0.1:43123' });
+    mockCheckStatus.mockResolvedValue({
+      connected: true,
+      serviceName: 'Only Chat',
+      url: 'http://127.0.0.1:43123',
+    });
     mockStream.mockReset();
     mockExtractPdf.mockReset();
   });
 
   it('toggles immersive Zen mode via button and exits on Escape', async () => {
+    const onImmersiveChange = vi.fn();
     render(
       <OnlyChatMiniPanel
         manuscriptTitle='테스트 책'
         manuscriptBody='본문 내용'
         onApplyRevision={vi.fn()}
+        onImmersiveChange={onImmersiveChange}
       />,
     );
 
     const panel = screen.getByTestId('onlychat-panel');
     expect(panel.getAttribute('data-immersive')).toBe('false');
+    expect(onImmersiveChange).toHaveBeenLastCalledWith(false);
 
     fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
     expect(panel.getAttribute('data-immersive')).toBe('true');
+    expect(onImmersiveChange).toHaveBeenLastCalledWith(true);
+    expect(document.activeElement).toBe(
+      screen.getByPlaceholderText(/지금까지의 대화나 첨부한 PDF/),
+    );
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(panel.getAttribute('data-immersive')).toBe('false');
+    expect(onImmersiveChange).toHaveBeenLastCalledWith(false);
   });
 
   it('injects relevant past conversations and attached PDF text when sending a message', async () => {
@@ -153,7 +164,12 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
           title: '양자컴퓨터 메모',
           updatedAt: Date.now() - 20000,
           messages: [
-            { id: 'ua', role: 'user', content: '큐비트 원리 요약해줘', timestamp: Date.now() - 20000 },
+            {
+              id: 'ua',
+              role: 'user',
+              content: '큐비트 원리 요약해줘',
+              timestamp: Date.now() - 20000,
+            },
           ],
         },
       ],
@@ -185,7 +201,7 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
     );
 
     // Open history drawer and search
-    fireEvent.click(screen.getByTitle('과거 대화 목록 열기'));
+    fireEvent.click(screen.getByTitle(/과거 대화 목록 열기/));
     const searchInput = screen.getByLabelText('과거 대화 검색');
     fireEvent.change(searchInput, { target: { value: '큐비트' } });
 
@@ -204,5 +220,195 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
     // Ctrl+Shift+N starts a new chat and closes history drawer
     fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
     expect(screen.queryByTestId('chat-history-drawer')).toBeNull();
+  });
+
+  it('auto-hides sidebar in immersive mode, toggles via Ctrl+B, and supports Aa typography & ArrowUp recall', async () => {
+    mockStream.mockImplementationOnce(async ({ onDelta }) => {
+      onDelta('스트리밍 중 응답');
+      await new Promise((r) => setTimeout(r, 30));
+      return '스트리밍 중 응답';
+    });
+
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='몰입 테스트'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId('onlychat-panel');
+
+    // Open history drawer first, then enter immersive mode -> drawer auto-hides
+    fireEvent.click(screen.getByTitle(/과거 대화 목록 열기/));
+    expect(screen.getByTestId('chat-history-drawer')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Z', ctrlKey: true, shiftKey: true });
+    expect(panel.getAttribute('data-immersive')).toBe('true');
+    expect(screen.queryByTestId('chat-history-drawer')).toBeNull();
+    expect(screen.getByTestId('sidebar-edge-trigger')).toBeTruthy();
+
+    // Ctrl+B toggles sidebar open, Escape closes sidebar first while staying in immersive mode
+    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    expect(screen.getByTestId('chat-history-drawer')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('chat-history-drawer')).toBeNull();
+    expect(panel.getAttribute('data-immersive')).toBe('true');
+
+    // Reading comfort Aa toggle works in immersive mode
+    const aaBtn = screen.getByTestId('reading-comfort-toggle');
+    fireEvent.click(aaBtn);
+    expect(aaBtn.className).toContain('btn-primary');
+
+    // Send message and verify streaming cursor + ArrowUp recall
+    const textarea = screen.getByPlaceholderText(
+      /지금까지의 대화나 첨부한 PDF/,
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '첫 번째 질문' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('streaming-cursor')).toBeTruthy();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('streaming-cursor')).toBeNull();
+    });
+
+    // ArrowUp when input is empty recalls last user prompt
+    expect(textarea.value).toBe('');
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('첫 번째 질문');
+  });
+
+  it('supports 1-click starter prompts, slash command menu (/zen), and stop-generation while streaming', async () => {
+    let resolveStream!: (value: string) => void;
+    mockStream.mockImplementationOnce(
+      ({ onDelta }) =>
+        new Promise<string>((resolve) => {
+          onDelta('부분적으로 생성된 응답입니다');
+          resolveStream = resolve;
+        }),
+    );
+
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='스타터 테스트'
+        manuscriptBody='원고 본문입니다.'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId('onlychat-panel');
+    const textarea = screen.getByPlaceholderText(
+      /지금까지의 대화나 첨부한 PDF/,
+    ) as HTMLTextAreaElement;
+
+    // Slash command menu opens on '/' and '/zen' toggles immersive mode
+    fireEvent.change(textarea, { target: { value: '/zen' } });
+    expect(screen.getByTestId('slash-command-menu')).toBeTruthy();
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+    expect(panel.getAttribute('data-immersive')).toBe('true');
+    expect(textarea.value).toBe('');
+
+    // Starter prompts are visible on fresh session; clicking one triggers streaming
+    const starterContainer = screen.getByTestId('starter-prompts');
+    expect(starterContainer).toBeTruthy();
+    fireEvent.click(screen.getByText('원고 핵심 요약'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stop-generation-btn')).toBeTruthy();
+      expect(screen.getByText(/생성 중 ·/)).toBeTruthy();
+    });
+
+    // Stop generation preserves partial streamed text
+    fireEvent.click(screen.getByTestId('stop-generation-btn'));
+    expect(screen.queryByTestId('stop-generation-btn')).toBeNull();
+    expect(screen.getByText(/부분적으로 생성된 응답입니다/)).toBeTruthy();
+    expect(screen.getByText(/응답 생성이 중지되었습니다/)).toBeTruthy();
+
+    // Resolve underlying promise cleanly; ignored because generationIdRef incremented
+    resolveStream('부분적으로 생성된 응답입니다 — 뒤늦은 완료');
+  });
+
+  it('stops streaming on Escape without exiting Zen mode, copies code blocks, edits user messages, and persists Aa typography', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    let resolveStream!: (value: string) => void;
+    mockStream
+      .mockImplementationOnce(
+        ({ onDelta }) =>
+          new Promise<string>((resolve) => {
+            onDelta('```ts\nconst x = 1;\n```');
+            resolveStream = resolve;
+          }),
+      )
+      .mockImplementationOnce(async ({ onDelta }) => {
+        const reply = '```js\nconsole.log("hi");\n```';
+        onDelta(reply);
+        return reply;
+      });
+
+    const { unmount } = render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='몰입 테스트'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId('onlychat-panel');
+    fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
+    expect(panel.getAttribute('data-immersive')).toBe('true');
+
+    // Toggle Aa and verify localStorage persistence
+    fireEvent.click(screen.getByTestId('reading-comfort-toggle'));
+    expect(window.localStorage.getItem('onlychat_zen_large_text')).toBe('true');
+
+    const textarea = screen.getByPlaceholderText(
+      /지금까지의 대화나 첨부한 PDF/,
+    ) as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '코드 예시 보여줘' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('streaming-cursor')).toBeTruthy();
+      expect(screen.getByText(/Esc 중지/)).toBeTruthy();
+    });
+
+    // First Escape stops streaming while staying in Zen mode
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('streaming-cursor')).toBeNull();
+    expect(panel.getAttribute('data-immersive')).toBe('true');
+    resolveStream('ignored');
+
+    // Second Escape exits Zen mode
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(panel.getAttribute('data-immersive')).toBe('false');
+
+    // Code block copy button works
+    const copyBtn = screen.getByTestId('code-copy-btn');
+    fireEvent.click(copyBtn);
+    expect(writeTextMock).toHaveBeenCalledWith('const x = 1;');
+
+    // User message edit/resend button populates input
+    fireEvent.click(screen.getByTestId('user-edit-resend-btn'));
+    expect(textarea.value).toBe('코드 예시 보여줘');
+
+    // Remount preserves Aa setting
+    unmount();
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='몰입 테스트'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
+    expect(screen.getByTestId('reading-comfort-toggle').className).toContain('btn-primary');
   });
 });

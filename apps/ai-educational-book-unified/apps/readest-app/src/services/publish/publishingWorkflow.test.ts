@@ -199,4 +199,66 @@ describe('publishingWorkflow', () => {
     expect(res.record.status).toBe('contract_pending');
     expect(res.record.message).toContain('승인된 Secom');
   });
+
+  it('hands off finished-book payload to secom_desk when contract is approved and supports idempotent retry', async () => {
+    const handoffToSecom = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        handoffId: 'sh_abc123def456',
+        status: 'draft_staged',
+        destination: 'secom_desk',
+        canonicalUrl: 'secom://draft-handoff/sh_abc123def456',
+        idempotencyKey: 'doc-5:secom_desk:h1',
+        idempotentHit: false,
+        message: 'Secom Career Desk에 완성 도서 포스팅 초안 페이로드가 안전하게 전달되었습니다.',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        handoffId: 'sh_abc123def456',
+        status: 'draft_staged',
+        destination: 'secom_desk',
+        canonicalUrl: 'secom://draft-handoff/sh_abc123def456',
+        idempotencyKey: 'doc-5:secom_desk:h1',
+        idempotentHit: true,
+        message: 'Secom Career Desk에 동일한 도서 발행 초안이 이미 스테이징되어 있습니다 (멱등 재시도).',
+      });
+
+    const probeSecom = async () => ({
+      installed: true,
+      contractApproved: true,
+      state: 'ready' as const,
+      endpointType: 'local_http_bearer',
+      bridgeReady: true,
+      bridgePort: 51234,
+      message: 'Secom Career Desk 웹 포스팅 핸드오프 계약 및 로컬 브리지가 연결되었습니다.',
+    });
+
+    const first = await executeSafePublish(
+      {
+        doc: { id: 'doc-5', title: '완성 도서', subtitle: '부제', body: '본문 내용' },
+        destination: 'secom_desk',
+        confirmed: true,
+      },
+      { probeSecom, handoffToSecom },
+    );
+
+    expect(first.record.status).toBe('handoff_staged');
+    expect(first.record.canonicalUrl).toBe('secom://draft-handoff/sh_abc123def456');
+    expect(first.isIdempotentHit).toBe(false);
+    expect(handoffToSecom).toHaveBeenCalledTimes(1);
+
+    const retry = await executeSafePublish(
+      {
+        doc: { id: 'doc-5', title: '완성 도서', subtitle: '부제', body: '본문 내용' },
+        destination: 'secom_desk',
+        confirmed: true,
+      },
+      { probeSecom, handoffToSecom },
+    );
+
+    expect(retry.record.status).toBe('handoff_staged');
+    expect(retry.isIdempotentHit).toBe(true);
+    expect(handoffToSecom).toHaveBeenCalledTimes(2);
+  });
 });

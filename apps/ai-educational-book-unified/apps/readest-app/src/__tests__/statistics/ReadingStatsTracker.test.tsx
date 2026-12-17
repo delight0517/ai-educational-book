@@ -27,6 +27,17 @@ vi.mock('@/store/bookDataStore', () => ({
 vi.mock('@/services/statistics/statisticsDb', () => ({
   StatisticsDb: { open: mocks.open },
 }));
+vi.mock('@/store/settingsStore', () => ({
+  useSettingsStore: {
+    getState: () => ({
+      settings: {
+        bookorbit: { enabled: false },
+        grimmory: { enabled: false },
+      },
+    }),
+  },
+}));
+
 vi.mock('@/services/statistics/statsSync', () => ({
   pushStats: vi.fn(),
   pullStats: vi.fn(),
@@ -43,6 +54,7 @@ vi.mock('@/services/tts/TTSSessionManager', () => ({
 
 import { eventDispatcher } from '@/utils/event';
 import ReadingStatsTracker from '@/app/reader/components/ReadingStatsTracker';
+import WritingStatsTracker from '@/components/writer/WritingStatsTracker';
 
 describe('ReadingStatsTracker', () => {
   beforeEach(() => {
@@ -122,6 +134,48 @@ describe('ReadingStatsTracker while TTS plays', () => {
     expect(mocks.db.insertPageEvent).toHaveBeenCalled();
   });
 
+  it('adds actual focused note-writing time to the most recently read book', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    localStorage.removeItem('aieb:recent-book-for-writing-time:v1');
+    localStorage.removeItem('aieb:pending-writing-time:v1');
+
+    const { rerender: rerenderReader } = mount();
+    await settle();
+
+    await settle(60_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    await settle();
+
+    const editor = document.createElement('textarea');
+    editor.id = 'writer-body';
+    document.body.appendChild(editor);
+    const writer = render(<WritingStatsTracker />);
+
+    await act(async () => editor.focus());
+    await settle(120_000);
+    await act(async () => editor.blur());
+    await settle();
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle();
+
+    const events = mocks.db.insertPageEvent.mock.calls.map(([idBook, event]) => ({
+      idBook,
+      duration: (event as { duration: number }).duration,
+    }));
+    expect(events.reduce((total, event) => total + event.duration, 0)).toBe(180);
+    expect(events.every((event) => event.idBook === 1)).toBe(true);
+    expect(localStorage.getItem('aieb:pending-writing-time:v1')).toBeNull();
+
+    writer.unmount();
+    editor.remove();
+    rerenderReader(<ReadingStatsTracker bookKey={BOOK_KEY} />);
+  });
+
   it('stops recording page dwell while TTS is playing', async () => {
     const { rerender } = mount();
     await settle();
@@ -179,3 +233,4 @@ describe('ReadingStatsTracker while TTS plays', () => {
     expect(mocks.db.insertPageEvent).toHaveBeenCalled();
   });
 });
+

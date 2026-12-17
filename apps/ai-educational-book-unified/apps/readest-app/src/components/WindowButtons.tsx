@@ -73,8 +73,12 @@ const WindowButtons: React.FC<WindowButtonsProps> = ({
     if (needsPointerWindowControls()) {
       startPointerWindowMove(e);
     } else {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      getCurrentWindow().startDragging();
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        getCurrentWindow().startDragging();
+      } catch (err) {
+        console.warn('Failed to start dragging:', err);
+      }
     }
   };
 

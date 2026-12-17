@@ -8,6 +8,8 @@ import { hasFileSyncMirror, useMakeBookAvailable } from '@/hooks/useMakeBookAvai
 import { eventDispatcher } from '@/utils/event';
 import { navigateToReader, showReaderWindow } from '@/utils/nav';
 import { isAbsEbook, isAudiobook } from '@/utils/audiobook';
+import { openExternalUrl } from '@/utils/open';
+import { isTauriAppPlatform } from '@/services/environment';
 
 interface UseOpenBookOptions {
   setLoading: Dispatch<SetStateAction<boolean>>;
@@ -16,6 +18,17 @@ interface UseOpenBookOptions {
     options?: { redownload?: boolean; queued?: boolean },
   ) => Promise<boolean>;
 }
+
+const shouldOpenLibraryServiceInBrowser = () => {
+  try {
+    return (
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('aieb:library-service-open-mode') === 'browser'
+    );
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Shared "open this book" flow used both by per-item taps (`BookshelfItem`) and
@@ -37,6 +50,35 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
       // it opens in the full-screen player instead of the reader. Short-circuit
       // before any of the file-availability logic below, which assumes a real
       // file backs `book.filePath`.
+      if (book.hash === 'selah-bible-book' || book.url?.includes('selah-bible-meditation')) {
+        if (isTauriAppPlatform() && !shouldOpenLibraryServiceInBrowser()) {
+          try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const launched = await invoke<boolean>('launch_selah_app');
+            if (launched) return;
+          } catch (err) {
+            console.warn('Failed to launch Selah desktop app, falling back to browser:', err);
+          }
+        }
+        const targetUrl =
+          book.url || 'https://delight0517.github.io/selah-bible-meditation/?windowsShell=1';
+        openExternalUrl(targetUrl);
+        return;
+      }
+      if (book.hash === 'millie-library-book' || book.url?.includes('millie.co.kr')) {
+        if (isTauriAppPlatform() && !shouldOpenLibraryServiceInBrowser()) {
+          try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const launched = await invoke<boolean>('launch_millie_app');
+            if (launched) return;
+          } catch (err) {
+            console.warn('Failed to launch Millie desktop app, falling back to browser:', err);
+          }
+        }
+        const targetUrl = book.url || 'https://www.millie.co.kr/';
+        openExternalUrl(targetUrl);
+        return;
+      }
       if (isAudiobook(book)) {
         router.push(`/player?id=${book.hash}`);
         return;

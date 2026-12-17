@@ -192,7 +192,7 @@ describe('AiTutorDrawer', () => {
     );
     expect(request.messages[0].content).not.toContain('관계없는 다른 주제입니다.');
     expect(request.messages[0].content).toContain(tutor.youtube_url);
-    expect(request.messages[0].content).toContain('Mermaid diagram');
+    expect(request.messages[0].content).toContain('Mermaid flowchart');
     expect(request.messages[0].content).toContain('never invent image or source links');
     expect(request.messages).toContainEqual({
       role: 'assistant',

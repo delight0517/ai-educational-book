@@ -43,12 +43,7 @@ const nextConfig = {
   },
   devIndicators: false,
   experimental: {
-    // Dev caching is on by default since Next 16.1. We deliberately turn OFF
-    // Turbopack's build cache, which Next 16.4 enables by default: a build
-    // interrupted mid-compile leaves a partial cache that the next build
-    // mishandles, fanning out workers until it exhausts RAM, and a warm cache
-    // can abort with a turbo-tasks panic (`get_disjoint_mut` was called with
-    // equal keys) when the import graph changes.
+    agentUpgrade: 'security',
     turbopackFileSystemCacheForDev: true,
     turbopackFileSystemCacheForBuild: false,
     // `middleware.ts` matches /api/*, so Next buffers a clone of every request
@@ -71,6 +66,7 @@ const nextConfig = {
     // `next start`, since Cloudflare and Vercel never reach this code path, so
     // the tighter budget is worth more there than the last 8MB of an upload.
     proxyClientMaxBodySize: standaloneOutput ? 1024 * 1024 * 1024 : 32 * 1024 * 1024,
+    agentUpgrade: 'security',
   },
   // Configure assetPrefix or else the server won't properly resolve your assets.
   assetPrefix: '',

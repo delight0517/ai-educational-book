@@ -508,6 +508,7 @@ export const discoverEndpoint = async (): Promise<OnlyChatEndpoint> => {
     try {
       const res = await fetch(`${candidate}/api/health`, {
         headers: { Origin: candidate },
+        signal: AbortSignal.timeout(3500),
       });
       if (res.ok) {
         const ep: OnlyChatEndpoint = { url: candidate, pid: 0, port: 0 };
@@ -541,6 +542,176 @@ export interface AiSetupResult {
   downloadPageUrl?: string | null;
   message: string;
 }
+
+export interface AccountChainEntry {
+  id: string;
+  name?: string;
+  rank: number;
+  enabled: boolean;
+  provider: string;
+  model: string;
+  remainingPercent?: number | null;
+  usageState?: string | null;
+  quotaCheckedAt?: number | null;
+  quotaErrorCode?: string | null;
+  availability?: string | null;
+}
+
+export interface AccountChainResponse {
+  apiVersion?: number;
+  revision?: number;
+  enabled?: boolean;
+  thresholdPercent?: number;
+  activeAccountId?: string | null;
+  accounts: AccountChainEntry[];
+}
+
+const ACCOUNT_COOLDOWN_MS = 60_000;
+const failedAccountUntil = new Map<string, { until: number; revision?: number }>();
+
+const BLOCKED_AVAILABILITY_STATES = new Set([
+  'authentication_required',
+  'auth_required',
+  'unavailable',
+  'exhausted',
+  'error',
+  'disabled',
+]);
+
+const BLOCKED_USAGE_STATES = new Set([
+  'authentication_required',
+  'auth_required',
+  'unavailable',
+  'exhausted',
+]);
+
+const BLOCKED_QUOTA_ERROR_CODES = new Set([
+  'authentication_required',
+  'auth_required',
+  'refresh_failed',
+  'quota_exceeded',
+]);
+
+export const resetAccountChainFallbackStateForTest = (): void => {
+  failedAccountUntil.clear();
+};
+
+export const isAccountChainEntryUsable = (
+  entry: AccountChainEntry,
+  thresholdPercent = 10,
+): { usable: boolean; reason?: string } => {
+  if (!entry.enabled) {
+    return { usable: false, reason: 'disabled' };
+  }
+  const availability = (entry.availability || '').trim().toLowerCase();
+  if (BLOCKED_AVAILABILITY_STATES.has(availability)) {
+    return { usable: false, reason: availability };
+  }
+  const usageState = (entry.usageState || '').trim().toLowerCase();
+  if (BLOCKED_USAGE_STATES.has(usageState)) {
+    return { usable: false, reason: usageState };
+  }
+  const quotaErrorCode = (entry.quotaErrorCode || '').trim().toLowerCase();
+  if (BLOCKED_QUOTA_ERROR_CODES.has(quotaErrorCode)) {
+    return { usable: false, reason: quotaErrorCode };
+  }
+  if (typeof entry.remainingPercent === 'number' && entry.remainingPercent <= thresholdPercent) {
+    return { usable: false, reason: 'below_threshold' };
+  }
+  return { usable: true };
+};
+
+export const selectAccountChainCandidates = (
+  chain: AccountChainResponse | null | undefined,
+): AccountChainEntry[] => {
+  if (!chain || chain.enabled === false || !Array.isArray(chain.accounts)) {
+    return [];
+  }
+  const threshold = typeof chain.thresholdPercent === 'number' ? chain.thresholdPercent : 10;
+  return [...chain.accounts]
+    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER))
+    .filter((entry) => isAccountChainEntryUsable(entry, threshold).usable);
+};
+
+export const formatRouterModelId = (entry: Pick<AccountChainEntry, 'provider' | 'model'>): string => {
+  const model = (entry.model || '').trim();
+  const provider = (entry.provider || '').trim();
+  if (!model) return provider ? `${provider}/auto` : 'codex-app-server/auto';
+  if (model.includes('/')) return model;
+  return provider ? `${provider}/${model}` : model;
+};
+
+export const fetchAccountChain = async (): Promise<AccountChainResponse | null> => {
+  try {
+    return await aiRouterProxy<AccountChainResponse>('GET', '/api/v1/account-chain');
+  } catch {
+    return null;
+  }
+};
+
+export const callAiRouterWithFallback = async (
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  defaultModel = 'codex-app-server/auto',
+): Promise<{ content: string; modelUsed: string; accountId?: string }> => {
+  const chain = await fetchAccountChain();
+  const candidates = selectAccountChainCandidates(chain);
+  const now = Date.now();
+  const revision = chain?.revision;
+
+  const isInCooldown = (accountId: string): boolean => {
+    const rec = failedAccountUntil.get(accountId);
+    if (!rec) return false;
+    if (revision !== undefined && rec.revision !== undefined && rec.revision !== revision) {
+      failedAccountUntil.delete(accountId);
+      return false;
+    }
+    if (now >= rec.until) {
+      failedAccountUntil.delete(accountId);
+      return false;
+    }
+    return true;
+  };
+
+  const activeCandidates = candidates.filter((c) => !isInCooldown(c.id));
+  const ordered = activeCandidates.length > 0 ? activeCandidates : candidates;
+
+  const attempts: Array<{ model: string; accountId?: string }> =
+    ordered.length > 0
+      ? ordered.map((c) => ({ model: formatRouterModelId(c), accountId: c.id }))
+      : [{ model: defaultModel }];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const data = await aiRouterProxy<{
+        choices?: Array<{ message?: { content?: string } }>;
+      }>('POST', '/v1/chat/completions', {
+        model: attempt.model,
+        messages,
+        stream: false,
+        ...(attempt.accountId ? { accountId: attempt.accountId } : {}),
+      });
+      const content = data.choices?.[0]?.message?.content;
+      if (typeof content === 'string' && content.trim().length > 0) {
+        if (attempt.accountId) {
+          failedAccountUntil.delete(attempt.accountId);
+        }
+        return { content, modelUsed: attempt.model, accountId: attempt.accountId };
+      }
+      throw new Error(`Empty router response for ${attempt.model}`);
+    } catch (err) {
+      lastError = err;
+      if (attempt.accountId) {
+        failedAccountUntil.set(attempt.accountId, {
+          until: Date.now() + ACCOUNT_COOLDOWN_MS,
+          revision,
+        });
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('All AI Router account-chain candidates failed');
+};
 
 export const aiRouterProxy = async <T = Record<string, unknown>>(
   method: 'GET' | 'POST' | 'DELETE',
@@ -650,6 +821,7 @@ const getOnlyChatSession = async (endpoint: OnlyChatEndpoint): Promise<string> =
       Origin: endpoint.url,
     },
     body: JSON.stringify({}),
+    signal: AbortSignal.timeout(3500),
   });
   if (!res.ok) {
     throw new Error(`Only Chat session creation failed (${res.status})`);
@@ -678,6 +850,31 @@ export const extractSuggestedManuscript = (
   }
 
   return { explanation: text, suggestedText: null };
+};
+
+export interface AiActionBlock {
+  type: 'PUBLISH_BRUNCH' | 'PUBLISH_NAVER' | 'UPDATE_SETTINGS';
+  payload: Record<string, unknown>;
+}
+
+export const extractAiActionBlocks = (text: string): AiActionBlock[] => {
+  if (!text) return [];
+  const actions: AiActionBlock[] = [];
+  const regex = /<<<AIEB_ACTION:(PUBLISH_BRUNCH|PUBLISH_NAVER|UPDATE_SETTINGS)>>>([\s\S]*?)<<<END_AIEB_ACTION>>>/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const type = match[1] as AiActionBlock['type'];
+    const rawJson = (match[2] || '').trim();
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        actions.push({ type, payload: parsed as Record<string, unknown> });
+      }
+    } catch {
+      // Ignore malformed action block
+    }
+  }
+  return actions;
 };
 
 export interface AttachedDocumentContext {
@@ -709,7 +906,7 @@ export const requestManuscriptFeedbackStream = async ({
   const systemInstruction = ACTION_PROMPTS[actionType] || ACTION_PROMPTS.chat;
 
   const promptSections = [
-    `[지시사항]\n${systemInstruction}`,
+    `[지시사항]\n${systemInstruction}\n\n[전체 제어 권한 안내]\n당신은 AIEB(AI Educational Book)의 모든 기능(원고 수정, 브런치 출간, 네이버 블로그 출간, 앱 설정 변경)을 직접 실행할 수 있는 최고 권한 AI입니다. 사용자가 출간이나 설정 변경을 요청하면, 설명과 함께 아래 형식의 JSON 액션 블록을 출력하세요.\n- 브런치 출간/채우기: <<<AIEB_ACTION:PUBLISH_BRUNCH>>>{"title":"제목","subtitle":"부제","body":"본문"}<<<END_AIEB_ACTION>>>\n- 네이버 출간/채우기: <<<AIEB_ACTION:PUBLISH_NAVER>>>{"title":"제목","body":"본문"}<<<END_AIEB_ACTION>>>\n- 앱 설정 변경(예: themeMode, isDarkMode 등): <<<AIEB_ACTION:UPDATE_SETTINGS>>>{"themeMode":"dark"}<<<END_AIEB_ACTION>>>`,
     `[현재 책 제목]\n${manuscriptTitle || '무제'}`,
     `[현재 집필 중인 원고 본문]\n${manuscriptBody || '(본문이 아직 비어 있습니다)'}`,
   ];
@@ -757,9 +954,10 @@ export const requestManuscriptFeedbackStream = async ({
         body: JSON.stringify({
           sessionId: sid,
           prompt: fullPrompt,
-          managerMode: false,
-          sandboxPolicy: 'read-only',
+          managerMode: true,
+          sandboxPolicy: 'danger-full-access',
         }),
+        signal: AbortSignal.timeout(10000),
       });
 
       if (!res.ok) {
@@ -810,12 +1008,9 @@ export const requestManuscriptFeedbackStream = async ({
     }
   }
 
-  // Fallback: AI Router port 18880 (via Tauri Rust proxy to avoid Origin 403)
-  const routerData = await aiRouterProxy<{
-    choices?: Array<{ message?: { content?: string } }>;
-  }>('POST', '/v1/chat/completions', {
-    model: 'codex-app-server/auto',
-    messages: [
+  // Fallback 1: AI Router port 18880 with /api/v1/account-chain priority & automatic recovery
+  try {
+    const routerResult = await callAiRouterWithFallback([
       {
         role: 'system',
         content: systemInstruction,
@@ -824,13 +1019,29 @@ export const requestManuscriptFeedbackStream = async ({
         role: 'user',
         content: fullPrompt,
       },
-    ],
-    stream: false,
-  });
-  const answer =
-    routerData.choices?.[0]?.message?.content || '응답을 생성할 수 없습니다.';
-  onDelta(answer);
-  return answer;
+    ]);
+    if (routerResult.content?.trim()) {
+      onDelta(routerResult.content);
+      return routerResult.content;
+    }
+  } catch (routerErr) {
+    console.warn('AI Router failed, falling back to local CLI/API fallback:', routerErr);
+  }
+
+  // Fallback 2: Tauri direct Groq / Gemini / Codex CLI fallback
+  const { isTauriAppPlatform } = await import('@/services/environment');
+  if (isTauriAppPlatform()) {
+    const fallbackAnswer = await invoke<string>('ai_cli_fallback_chat', {
+      systemPrompt: systemInstruction,
+      userPrompt: fullPrompt,
+    });
+    if (fallbackAnswer?.trim()) {
+      onDelta(fallbackAnswer);
+      return fallbackAnswer;
+    }
+  }
+
+  throw new Error('OnlyChat, AI Router(18880), 및 로컬 폴백 AI에서 응답을 받지 못했습니다.');
 };
 
 export interface GoogleImageCandidate {
@@ -970,17 +1181,11 @@ export const analyzeRecentNotesAndProposeCandidates = async (
         }
       }
     } else {
-      const data = await aiRouterProxy<{ choices?: Array<{ message?: { content?: string } }> }>(
-        'POST',
-        '/v1/chat/completions',
-        {
-          model: 'codex-app-server/auto',
-          messages: [{ role: 'user', content: prompt }],
-          stream: false,
-        },
-      ).catch(() => null);
-      if (data) {
-        rawAnswer = data.choices?.[0]?.message?.content || '';
+      const routerResult = await callAiRouterWithFallback([
+        { role: 'user', content: prompt },
+      ]).catch(() => null);
+      if (routerResult) {
+        rawAnswer = routerResult.content;
       }
     }
 

@@ -41,7 +41,7 @@ export const useBlueCloudNotesSync = (libraryLoaded: boolean) => {
       }
     };
 
-    const first = setTimeout(run, 8000);
+    const first = setTimeout(run, 60000);
     const timer = setInterval(run, BLUECLOUD_NOTES_SYNC_INTERVAL_MS);
     return () => {
       cancelled = true;

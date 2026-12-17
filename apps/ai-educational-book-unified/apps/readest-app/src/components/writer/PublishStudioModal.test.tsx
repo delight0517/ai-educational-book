@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke, isTauriAppPlatform } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -13,6 +13,10 @@ import { resetPublishWorkflowStateForTest } from '@/services/publish/publishingW
 import PublishStudioModal from './PublishStudioModal';
 
 describe('PublishStudioModal', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     window.localStorage.clear();
     invoke.mockReset();
@@ -100,5 +104,67 @@ describe('PublishStudioModal', () => {
     expect(screen.getByTestId('automation-rule-status').textContent).toContain('초안 전용 자동 허용 활성');
     fireEvent.click(screen.getByRole('button', { name: /자동화 중지/i }));
     expect(screen.getByTestId('automation-rule-status').textContent).toContain('수동 확인 필수');
+  });
+
+  it('hands off finished book payload to Secom Career Desk when approved contract is active', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'probe_3f_browser_connection') {
+        return { installed: false, credentialsConfigured: false, connected: false, state: 'not_installed', message: '미설치' };
+      }
+      if (cmd === 'probe_secom_publish_contract') {
+        return {
+          installed: true,
+          contractApproved: true,
+          state: 'ready',
+          endpointType: 'local_http_bearer',
+          bridgeReady: true,
+          bridgePort: 54321,
+          message: 'Secom Career Desk 웹 포스팅 핸드오프 계약 및 로컬 브리지가 연결되었습니다.',
+        };
+      }
+      if (cmd === 'handoff_post_to_secom') {
+        return {
+          ok: true,
+          handoffId: 'sh_modal_001',
+          status: 'draft_staged',
+          destination: 'secom_desk',
+          canonicalUrl: 'secom://draft-handoff/sh_modal_001',
+          idempotencyKey: 'book-2:secom_desk:123',
+          idempotentHit: false,
+          message: 'Secom Career Desk에 완성 도서 포스팅 초안 페이로드가 안전하게 전달되었습니다.',
+        };
+      }
+      return null;
+    });
+
+    render(
+      <PublishStudioModal
+        isOpen
+        onClose={() => {}}
+        doc={{ id: 'book-2', title: 'Secom 연동 테스트 도서', body: '완성 본문' }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('secom-connection-badge').textContent).toBe('계약 준비됨');
+    });
+
+    fireEvent.change(screen.getByLabelText(/발행 대상/i), { target: { value: 'secom_desk' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /확인 후 전달/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('canonical-post-url').textContent).toBe(
+        'secom://draft-handoff/sh_modal_001',
+      );
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      'handoff_post_to_secom',
+      expect.objectContaining({
+        docId: 'book-2',
+        title: 'Secom 연동 테스트 도서',
+        platform: 'secom_desk',
+      }),
+    );
   });
 });

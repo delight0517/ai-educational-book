@@ -85,6 +85,19 @@ export interface SecomContractState {
   contractApproved: boolean;
   state: 'ready' | 'contract_pending' | 'not_installed';
   endpointType?: string | null;
+  bridgeReady?: boolean;
+  bridgePort?: number | null;
+  message: string;
+}
+
+export interface SecomPublishHandoffResult {
+  ok: boolean;
+  handoffId: string;
+  status: string;
+  destination: string;
+  canonicalUrl: string;
+  idempotencyKey: string;
+  idempotentHit: boolean;
   message: string;
 }
 
@@ -110,6 +123,7 @@ export interface PublishAutomationRule {
 export type SafePublishStatus =
   | 'draft_saved'
   | 'injected_draft'
+  | 'handoff_staged'
   | 'needs_login'
   | 'confirmation_required'
   | 'contract_pending'
@@ -203,6 +217,8 @@ export const probeSecomContractState = async (): Promise<SecomContractState> => 
               ? res.state
               : 'not_installed',
           endpointType: res.endpointType ?? null,
+          bridgeReady: Boolean(res.bridgeReady),
+          bridgePort: typeof res.bridgePort === 'number' ? res.bridgePort : null,
           message: res.message || 'Secom Career Desk 계약 상태 확인 완료',
         };
       }
@@ -212,6 +228,8 @@ export const probeSecomContractState = async (): Promise<SecomContractState> => 
       installed: false,
       contractApproved: false,
       state: 'contract_pending',
+      bridgeReady: false,
+      bridgePort: null,
       message: `Secom 계약 확인 오류: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
@@ -219,6 +237,8 @@ export const probeSecomContractState = async (): Promise<SecomContractState> => 
     installed: false,
     contractApproved: false,
     state: 'not_installed',
+    bridgeReady: false,
+    bridgePort: null,
     message: 'Secom Career Desk 승인된 웹 포스팅 계약이 아직 연결되지 않았습니다.',
   };
 };
@@ -228,8 +248,33 @@ interface SecomContractProbeRaw {
   contractApproved?: boolean;
   state?: string;
   endpointType?: string | null;
+  bridgeReady?: boolean;
+  bridgePort?: number | null;
   message?: string;
 }
+
+export const handoffPostToSecom = async (payload: {
+  idempotencyKey: string;
+  docId: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  platform?: string;
+  targetUrl?: string;
+}): Promise<SecomPublishHandoffResult> => {
+  if (!isTauriAppPlatform()) {
+    throw new Error('웹 미리보기 환경에서는 Secom Career Desk 로컬 브리지에 연결할 수 없습니다.');
+  }
+  return invoke<SecomPublishHandoffResult>('handoff_post_to_secom', {
+    idempotencyKey: payload.idempotencyKey,
+    docId: payload.docId,
+    title: payload.title,
+    subtitle: payload.subtitle,
+    body: payload.body,
+    platform: payload.platform ?? 'secom_desk',
+    targetUrl: payload.targetUrl ?? null,
+  });
+};
 
 export const buildIdempotencyKey = (
   docId: string,
@@ -340,6 +385,7 @@ export interface ExecuteSafePublishInput {
 export interface ExecuteSafePublishDeps {
   publishTo3F?: typeof publishCurrentNoteTo3F;
   probeSecom?: typeof probeSecomContractState;
+  handoffToSecom?: typeof handoffPostToSecom;
 }
 
 export const executeSafePublish = async (
@@ -356,7 +402,9 @@ export const executeSafePublish = async (
   const isIdempotentHit = Boolean(
     existing &&
       existing.idempotencyKey === preview.idempotencyKey &&
-      (existing.status === 'draft_saved' || existing.status === 'injected_draft'),
+      (existing.status === 'draft_saved' ||
+        existing.status === 'injected_draft' ||
+        existing.status === 'handoff_staged'),
   );
 
   if (inFlightKeys.has(preview.idempotencyKey)) {
@@ -414,21 +462,68 @@ export const executeSafePublish = async (
   if (input.destination === 'secom_desk') {
     const probeSecom = deps?.probeSecom ?? probeSecomContractState;
     const secomState = await probeSecom();
-    const record: SafePublishRecord = {
-      idempotencyKey: preview.idempotencyKey,
-      docId: input.doc.id,
-      destination: 'secom_desk',
-      title: preview.title,
-      status: 'contract_pending',
-      canonicalUrl: '',
-      bodyHash: preview.bodyHash,
-      updatedAt: new Date().toISOString(),
-      message: secomState.contractApproved
-        ? 'Secom Career Desk 핸드오프 페이로드가 준비되었습니다. 승인된 외부 엔드포인트 호출은 별도 확인 후 실행하세요.'
-        : secomState.message,
-    };
-    const records = saveSafePublishRecord(record);
-    return { record, records, isIdempotentHit };
+    if (!secomState.contractApproved) {
+      const record: SafePublishRecord = {
+        idempotencyKey: preview.idempotencyKey,
+        docId: input.doc.id,
+        destination: 'secom_desk',
+        title: preview.title,
+        status: 'contract_pending',
+        canonicalUrl: '',
+        bodyHash: preview.bodyHash,
+        updatedAt: new Date().toISOString(),
+        message: secomState.message,
+      };
+      const records = saveSafePublishRecord(record);
+      return { record, records, isIdempotentHit };
+    }
+
+    inFlightKeys.add(preview.idempotencyKey);
+    try {
+      const handoffFn = deps?.handoffToSecom ?? handoffPostToSecom;
+      const res = await handoffFn({
+        idempotencyKey: preview.idempotencyKey,
+        docId: input.doc.id,
+        title: preview.title,
+        subtitle: preview.subtitle,
+        body: preview.formattedBody,
+        platform: 'secom_desk',
+        targetUrl: input.targetUrl,
+      });
+      const record: SafePublishRecord = {
+        idempotencyKey: preview.idempotencyKey,
+        docId: input.doc.id,
+        destination: 'secom_desk',
+        title: preview.title,
+        status: 'handoff_staged',
+        canonicalUrl: res.canonicalUrl || '',
+        bodyHash: preview.bodyHash,
+        updatedAt: new Date().toISOString(),
+        message: res.message || 'Secom Career Desk 핸드오프 완료',
+      };
+      const records = saveSafePublishRecord(record);
+      return {
+        record,
+        records,
+        isIdempotentHit: isIdempotentHit || Boolean(res.idempotentHit),
+      };
+    } catch (err) {
+      const record: SafePublishRecord = {
+        idempotencyKey: preview.idempotencyKey,
+        docId: input.doc.id,
+        destination: 'secom_desk',
+        title: preview.title,
+        status: 'error',
+        canonicalUrl: existing?.canonicalUrl || '',
+        bodyHash: preview.bodyHash,
+        updatedAt: new Date().toISOString(),
+        message: err instanceof Error ? err.message : String(err),
+      };
+      const records = saveSafePublishRecord(record);
+      return { record, records, isIdempotentHit };
+    } finally {
+      inFlightKeys.delete(preview.idempotencyKey);
+    }
   }
 
   inFlightKeys.add(preview.idempotencyKey);

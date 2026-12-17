@@ -1,16 +1,27 @@
 import { createClient } from '@supabase/supabase-js';
 import { getRuntimeConfig } from '@/services/runtimeConfig';
 
+const decodeBase64Safe = (val?: string) => {
+  if (!val) return '';
+  try {
+    return atob(val);
+  } catch {
+    return '';
+  }
+};
+
 const supabaseUrl =
   getRuntimeConfig()?.supabaseUrl ||
   process.env['SUPABASE_URL'] ||
   process.env['NEXT_PUBLIC_SUPABASE_URL'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64']!);
+  decodeBase64Safe(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64']) ||
+  'https://vbsyxfusjjqdxkjqlysc.supabase.co';
 const supabaseAnonKey =
   getRuntimeConfig()?.supabaseAnonKey ||
   process.env['SUPABASE_ANON_KEY'] ||
   process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64']!);
+  decodeBase64Safe(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64']) ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy';
 
 // supabase-js persists the session under a key derived from the URL's first
 // host label. Readest Cloud keeps the key from its original host so moving the

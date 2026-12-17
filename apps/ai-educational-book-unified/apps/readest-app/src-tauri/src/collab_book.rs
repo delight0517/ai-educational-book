@@ -1532,3 +1532,33 @@ mod tests {
         assert!(!is_developer_bluecloud_username("guest_writer"));
     }
 }
+
+#[tauri::command]
+pub async fn aieb_append_developer_todo(
+    username: String,
+    error_summary: String,
+    context: Option<String>,
+) -> Result<String, String> {
+    if !is_developer_bluecloud_username(&username) {
+        return Err("개발자 BlueCloud 계정만 TODO.md에 직접 등록할 수 있습니다.".to_string());
+    }
+    let clean_summary = error_summary.replace('\r', " ").replace('\n', " ").trim().to_string();
+    if clean_summary.is_empty() {
+        return Err("등록할 피드백 내용이 비어 있습니다.".to_string());
+    }
+    let repo_todo = PathBuf::from(r"C:\Users\delig\Desktop\app dev\ai-educational-book\TODO.md");
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let ctx = context.unwrap_or_default().replace('\r', " ").replace('\n', " ").trim().to_string();
+    let entry = if ctx.is_empty() {
+        format!("\n- [ ] [AIEB Feedback unix:{ts} · @{username}] {clean_summary}\n")
+    } else {
+        format!("\n- [ ] [AIEB Feedback unix:{ts} · @{username}] {clean_summary} (context: {ctx})\n")
+    };
+    let mut existing = std::fs::read_to_string(&repo_todo).unwrap_or_else(|_| "# AIEB TODO\n".to_string());
+    existing.push_str(&entry);
+    std::fs::write(&repo_todo, existing).map_err(|e| format!("TODO.md 기록 실패: {e}"))?;
+    Ok(repo_todo.to_string_lossy().to_string())
+}

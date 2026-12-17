@@ -19,9 +19,10 @@ import { checkConnection as checkWebDAVConnection } from '@/services/sync/provid
 import { buildGoogleDriveProvider } from '@/services/sync/providers/gdrive/buildGoogleDriveProvider';
 import { buildOneDriveProvider } from '@/services/sync/providers/onedrive/buildOneDriveProvider';
 import { buildICloudProvider } from '@/services/sync/providers/icloud/buildICloudProvider';
+import { buildBlueCloudProvider } from '@/services/sync/providers/bluecloud/buildBlueCloudProvider';
 import { createS3Provider } from '@/services/sync/providers/s3/S3Provider';
 
-export type FileSyncBackendKind = 'webdav' | 'gdrive' | 's3' | 'onedrive' | 'icloud';
+export type FileSyncBackendKind = 'webdav' | 'gdrive' | 's3' | 'onedrive' | 'icloud' | 'bluecloud';
 
 /** Minimal settings the registry reads to pick + build backends. */
 export interface FileSyncBackendsSettings {
@@ -67,6 +68,7 @@ const providerCacheKey = (
   }
   if (kind === 'onedrive') return 'onedrive';
   if (kind === 'icloud') return 'icloud';
+  if (kind === 'bluecloud') return 'bluecloud';
   return 'gdrive';
 };
 
@@ -132,7 +134,9 @@ const getFileSyncProvider = async (
           ? await buildOneDriveProvider()
           : kind === 'icloud'
             ? await buildICloudProvider()
-            : await buildGoogleDriveProvider();
+            : kind === 'bluecloud'
+              ? await buildBlueCloudProvider()
+              : await buildGoogleDriveProvider();
   if (!provider) return null;
   const entry = { key, provider, logged: withTransferLog(provider, kind) };
   providerCache.set(kind, entry);
