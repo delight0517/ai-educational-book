@@ -319,3 +319,43 @@ export const loadStoryImage = async (
   const path = resolveImagePath(chapter, src);
   return path ? drive.readBinary(remote(path)) : null;
 };
+
+/**
+ * Imports chapter files (for example the bank copied to Drive by another tool,
+ * which this app cannot see under the drive.file scope). Never overwrites: a
+ * chapter whose id or path is already in the index is skipped.
+ */
+export const importChapters = async (
+  drive: StoryDrive,
+  files: { name: string; text: string }[],
+  rows: StoryIndexRow[],
+): Promise<{ rows: StoryIndexRow[]; added: string[]; skipped: string[] }> => {
+  const latest = (await drive.readText(remote(STORY_INDEX_FILE))) ?? '';
+  let current = latest ? parseIndex(latest) : rows;
+  const added: string[] = [];
+  const skipped: string[] = [];
+  for (const file of files) {
+    const probe = parseChapter(file.text, file.name);
+    const id = probe.meta['id'];
+    if (!id || !/\.md$/i.test(file.name) || /^(INDEX|README|FORMAT)\.md$/i.test(file.name)) {
+      skipped.push(file.name);
+      continue;
+    }
+    const game = slugify(probe.meta['game'] || 'story');
+    const path = `${game}/${slugify(id)}.md`;
+    const taken = current.some((r) => r.id === id || r.path === path);
+    const exists = !taken && (await drive.readText(remote(path))) !== null;
+    if (taken || exists) {
+      skipped.push(file.name);
+      continue;
+    }
+    const chapter = { ...probe, path };
+    await drive.writeText(remote(path), renderChapter(chapter), 'text/markdown');
+    current = upsertRow(current, rowFromChapter(chapter));
+    added.push(id);
+  }
+  if (added.length) {
+    await drive.writeText(remote(STORY_INDEX_FILE), renderIndex(current), 'text/markdown');
+  }
+  return { rows: current, added, skipped };
+};

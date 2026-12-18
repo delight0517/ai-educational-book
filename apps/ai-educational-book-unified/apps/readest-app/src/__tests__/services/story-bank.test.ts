@@ -4,6 +4,7 @@ import {
   addUserBlock,
   blockAuthor,
   editBlock,
+  importChapters,
   loadStoryChapter,
   newChapter,
   parseChapter,
@@ -99,5 +100,25 @@ describe('storyBank drive sync', () => {
     const result = await uploadConceptImage(drive, chapter, { name: 'a.png', type: 'image/png', bytes }, [], '2026-12-19T00:00:00Z');
     expect(files.get(`${STORY_BANK_DIR}/demo/assets/demo-01/20261219000000-a.png`)).toBe(bytes);
     expect(result.chapter.blocks.at(-1)!.attrs['kind']).toBe('image');
+  });
+
+  it('imports chapter files without overwriting existing ones', async () => {
+    const { files, drive } = memoryDrive();
+    const existing = parseChapter(CHAPTER, 'demo/demo-01.md');
+    await saveStoryChapter(drive, existing, []);
+    const fresh = renderChapter(newChapter({ title: 'snow', game: 'lobby' }, [], '2026-12-19T00:00:00Z'));
+    const result = await importChapters(
+      drive,
+      [
+        { name: 'demo-01.md', text: CHAPTER.replace('a demo chapter', 'changed') },
+        { name: 'lobby-snow.md', text: fresh },
+        { name: 'README.md', text: '# readme' },
+      ],
+      [],
+    );
+    expect(result.added).toEqual(['lobby-snow']);
+    expect(result.skipped).toEqual(['demo-01.md', 'README.md']);
+    expect(files.get(`${STORY_BANK_DIR}/demo/demo-01.md`)).toBe(renderChapter(existing));
+    expect(result.rows.map((r) => r.id).sort()).toEqual(['demo-01', 'lobby-snow']);
   });
 });

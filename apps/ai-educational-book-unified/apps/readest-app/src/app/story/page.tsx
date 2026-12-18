@@ -8,6 +8,7 @@ import {
   blockAuthor,
   editBlock,
   extractStoryImages,
+  importChapters,
   loadStoryChapter,
   loadStoryIndex,
   newChapter,
@@ -74,6 +75,7 @@ export default function StoryBankPage() {
   const [dragOver, setDragOver] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: 'busy', message: '스토리 목차를 불러오는 중…' });
   const fileInput = useRef<HTMLInputElement>(null);
+  const importInput = useRef<HTMLInputElement>(null);
 
   const refreshIndex = useCallback(async (d: StoryDrive) => {
     setStatus({ kind: 'busy', message: '스토리 목차를 불러오는 중…' });
@@ -175,6 +177,24 @@ export default function StoryBankPage() {
     await persist(created);
   };
 
+  const importFiles = async (files: FileList | null) => {
+    if (!drive || !files?.length) return;
+    setStatus({ kind: 'busy', message: '챕터 파일을 가져오는 중…' });
+    try {
+      const list = await Promise.all(
+        Array.from(files).map(async (f) => ({ name: f.name, text: await f.text() })),
+      );
+      const result = await importChapters(drive, list, rows);
+      setRows(result.rows);
+      setStatus({
+        kind: 'idle',
+        message: `${result.added.length}개 가져옴, 이미 있거나 챕터가 아닌 ${result.skipped.length}개는 그대로 둠`,
+      });
+    } catch (e) {
+      setStatus({ kind: 'error', message: `가져오지 못했어요: ${String(e)}` });
+    }
+  };
+
   const grouped = useMemo(() => {
     const q = filter.trim().toLowerCase();
     const map = new Map<string, StoryIndexRow[]>();
@@ -219,6 +239,25 @@ export default function StoryBankPage() {
               <button type='button' className='btn btn-sm btn-primary' onClick={() => void createChapter()}>
                 새 챕터
               </button>
+              <button
+                type='button'
+                className='btn btn-sm btn-ghost'
+                title='다른 곳에 있는 챕터 .md 파일을 가져와요. 이미 있는 챕터는 덮어쓰지 않아요.'
+                onClick={() => importInput.current?.click()}
+              >
+                가져오기
+              </button>
+              <input
+                ref={importInput}
+                type='file'
+                accept='.md,text/markdown'
+                multiple
+                hidden
+                onChange={(e) => {
+                  void importFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
             </div>
             <nav className='min-h-0 flex-1 overflow-y-auto px-2 pb-4'>
               {grouped.map(([game, list]) => (
