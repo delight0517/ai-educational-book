@@ -1825,6 +1825,13 @@ export default function WriterPage() {
                 <button
                   type='button'
                   className='btn btn-sm btn-ghost'
+                  onClick={() => void navigateAfterSave('/story')}
+                >
+                  스토리 보관함
+                </button>
+                <button
+                  type='button'
+                  className='btn btn-sm btn-ghost'
                   onClick={() => void navigateAfterSave('/notion')}
                 >
                   {_('Notion data sync')}
@@ -2460,6 +2467,13 @@ export default function WriterPage() {
                     onClick={() => void navigateAfterSave('/inbox')}
                   >
                     📥 Link Inbox
+                  </button>
+                  <button
+                    type='button'
+                    className='btn btn-xs btn-ghost justify-start truncate'
+                    onClick={() => void navigateAfterSave('/story')}
+                  >
+                    📖 스토리 보관함
                   </button>
                   <button
                     type='button'
