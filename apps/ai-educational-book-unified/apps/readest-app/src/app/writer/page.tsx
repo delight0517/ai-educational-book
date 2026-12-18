@@ -40,6 +40,7 @@ import AppShareModal from '@/components/share/AppShareModal';
 import CollabBookMode from '@/components/writer/CollabBookMode';
 import RecallStudioMode from '@/components/writer/RecallStudioMode';
 import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
+import TodoTransferBar from '@/components/writer/TodoTransferBar';
 import BlueCloudLoginModal, {
   isDeveloperBlueCloudSession,
   type BlueCloudSession,
@@ -836,6 +837,23 @@ export default function WriterPage() {
   }, [enqueueSave]);
 
   const activeDocument = workspace?.documents.find((document) => document.id === workspace.activeId) ?? null;
+
+  // Read-only snapshot for AI tools (aieb-plugin): avoids touching the locked IndexedDB.
+  useEffect(() => {
+    if (!workspace || typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return;
+    const timer = window.setTimeout(() => {
+      const documents = workspace.documents.map((d) => ({
+        id: d.id,
+        title: d.title,
+        body: compactImageTokens(d.id === workspace.activeId ? (liveBodyRef.current ?? d.body ?? '') : (d.body ?? '')),
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+        parentId: d.parentId ?? null,
+      }));
+      void invoke('aieb_export_documents', { documents }).catch(() => {});
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [workspace, liveBody]);
 
   useEffect(() => {
     if (!activeDocument || !focusNewBookTitle.current) return;
@@ -3186,6 +3204,18 @@ export default function WriterPage() {
                           bodyTextareaRef.current.value = compactImageTokens(nextMd);
                         }
                         commitBodyChange(nextMd);
+                      }}
+                    />
+
+                    <TodoTransferBar
+                      docId={activeDocument.id}
+                      docTitle={documentTitle}
+                      selectedSnippet={selectedSnippet}
+                      body={liveBody}
+                      onApplyBody={(nextBody) => {
+                        liveBodyRef.current = nextBody;
+                        setLiveBody(nextBody);
+                        commitBodyChange(nextBody);
                       }}
                     />
 

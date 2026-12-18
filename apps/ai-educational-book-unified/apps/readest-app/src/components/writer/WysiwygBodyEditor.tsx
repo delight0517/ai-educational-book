@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import type { FormatType } from './NotionFloatingToolbar';
+import { isMovedLine } from '@/services/todoTransfer';
 
 export interface WysiwygBodyEditorHandle {
   focus: () => void;
@@ -25,6 +26,8 @@ interface WysiwygBodyEditorProps {
   onPasteFiles?: (files: File[]) => void;
   onDropFiles?: (files: File[]) => void;
 }
+
+const MOVED_LINE_STYLE = 'color:#16a34a;background:rgba(22,163,74,0.10);border-radius:4px;padding:0 4px';
 
 function escapeHtml(text: string): string {
   return text
@@ -83,7 +86,10 @@ export function markdownToEditorHtml(markdown: string): string {
     // Restore preserved HTML tokens
     processed = processed.replace(/@@HTML_TOKEN_(\d+)@@/g, (_, idx) => tokens[Number(idx)] ?? '');
 
-    return `<${tag}>${processed || '<br>'}</${tag}>`;
+    // Lines already moved to a For AI TODO note get a distinct colour so the
+    // user can spot (and bulk-delete) them.
+    const attrs = isMovedLine(line) ? ` data-todo-moved="1" style="${MOVED_LINE_STYLE}"` : '';
+    return `<${tag}${attrs}>${processed || '<br>'}</${tag}>`;
   });
 
   return htmlLines.join('');
