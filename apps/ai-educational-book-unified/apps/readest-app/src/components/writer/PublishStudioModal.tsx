@@ -32,7 +32,10 @@ export interface PublishStudioModalProps {
 
 export default function PublishStudioModal({ isOpen, onClose, doc }: PublishStudioModalProps) {
   const [destination, setDestination] = useState<PublishDestination>('draft_sandbox');
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
+  const confirmationKey = JSON.stringify([destination, doc.id, doc.title, doc.subtitle, doc.body]);
+  const confirmed = confirmedFor === confirmationKey;
+  const setConfirmed = (value: boolean) => setConfirmedFor(value ? confirmationKey : null);
   const [customUrl, setCustomUrl] = useState('');
   const [isPublishing, setIsPublishing] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
@@ -86,7 +89,7 @@ export default function PublishStudioModal({ isOpen, onClose, doc }: PublishStud
 
   useEffect(() => {
     setConfirmed(false);
-  }, [destination]);
+  }, [destination, doc.id, doc.title, doc.subtitle, doc.body]);
 
   if (!isOpen) return null;
 

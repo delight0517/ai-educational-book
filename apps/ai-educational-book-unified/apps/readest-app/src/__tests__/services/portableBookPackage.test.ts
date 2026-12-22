@@ -88,6 +88,15 @@ describe('portableBookPackage', () => {
     expect(parsed.content.markdown).toBe('수정된 본문입니다.');
   });
 
+  it('rejects packages whose title or body no longer matches their content hash', () => {
+    const pkg = createPortableBookPackage(makeDoc());
+    expect(() => parsePortableBookPackage(serializePortableBookPackage(pkg))).not.toThrow();
+    const alteredBody = { ...pkg, content: { ...pkg.content, markdown: '변경한 본문' } };
+    const alteredTitle = { ...pkg, metadata: { ...pkg.metadata, title: '변경한 제목' } };
+    expect(() => parsePortableBookPackage(serializePortableBookPackage(alteredBody))).toThrow('무결성');
+    expect(() => parsePortableBookPackage(serializePortableBookPackage(alteredTitle))).toThrow('무결성');
+  });
+
   it('rejects invalid or unsupported package payloads', () => {
     expect(() => parsePortableBookPackage('{not-json')).toThrow('JSON 형식');
     expect(() => parsePortableBookPackage(JSON.stringify({ format: 'other', schemaVersion: 1 }))).toThrow(

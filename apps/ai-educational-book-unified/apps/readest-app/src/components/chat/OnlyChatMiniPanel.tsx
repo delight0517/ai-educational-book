@@ -304,10 +304,47 @@ function OnlyChatMiniPanel({
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const historyToggleBtnRef = useRef<HTMLButtonElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const generationIdRef = useRef(0);
   const streamingTextRef = useRef('');
   const stopGenerationRef = useRef<() => void>(() => {});
+
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const copyMessageContent = useCallback(async (messageId: string, content: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) return;
+      await navigator.clipboard.writeText(content);
+      setCopiedMessageId(messageId);
+      if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = setTimeout(() => {
+        setCopiedMessageId((prev) => (prev === messageId ? null : prev));
+      }, 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }, []);
+
+  // Auto-resize composer textarea cleanly up to a bounded height
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(el.scrollHeight, isImmersive ? 200 : 140)}px`;
+    }
+  }, [inputText, isImmersive]);
+
+  // Auto-focus composer when entering immersive mode (false -> true transition only)
+  const prevImmersiveRef = useRef(isImmersive);
+  useEffect(() => {
+    const wasImmersive = prevImmersiveRef.current;
+    prevImmersiveRef.current = isImmersive;
+    if (!wasImmersive && isImmersive) {
+      textareaRef.current?.focus();
+    }
+  }, [isImmersive]);
 
   // Load persisted chat sessions on mount
   useEffect(() => {
@@ -397,6 +434,17 @@ function OnlyChatMiniPanel({
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         setIsImmersive((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        textareaRef.current?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        const lastAssistant = [...messages]
+          .reverse()
+          .find((m) => m.role === 'assistant' && m.id !== 'welcome');
+        if (lastAssistant) {
+          e.preventDefault();
+          void copyMessageContent(lastAssistant.id, lastAssistant.content);
+        }
       } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setShowHistoryDrawer((prev) => !prev);
@@ -426,6 +474,7 @@ function OnlyChatMiniPanel({
         } else if (showHistoryDrawer) {
           e.preventDefault();
           setShowHistoryDrawer(false);
+          historyToggleBtnRef.current?.focus();
         } else if (isImmersive) {
           e.preventDefault();
           setIsImmersive(false);
@@ -434,7 +483,15 @@ function OnlyChatMiniPanel({
     };
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
-  }, [isImmersive, isLoading, isRouterModalOpen, manuscriptTitle, showHistoryDrawer]);
+  }, [
+    copyMessageContent,
+    isImmersive,
+    isLoading,
+    isRouterModalOpen,
+    manuscriptTitle,
+    messages,
+    showHistoryDrawer,
+  ]);
 
   const persistMessages = useCallback(
     (nextMessages: ChatMessage[], targetSessionId?: string) => {
@@ -522,6 +579,7 @@ function OnlyChatMiniPanel({
     customPrompt?: string,
     actionTypeOverride?: FeedbackActionType,
   ) => {
+    if (isLoading) return;
     const action = actionTypeOverride || selectedAction;
     const userPrompt = (customPrompt !== undefined ? customPrompt : inputText).trim();
 
@@ -795,6 +853,7 @@ function OnlyChatMiniPanel({
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      if (isLoading) return;
       void handleSendMessage();
     } else if (e.key === 'ArrowUp' && !inputText) {
       const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
@@ -877,7 +936,7 @@ function OnlyChatMiniPanel({
           data-testid='chat-history-drawer'
           className={`${
             isImmersive
-              ? 'w-72 shrink-0 border-r'
+              ? 'absolute inset-y-0 left-0 z-40 w-72 border-r shadow-2xl'
               : 'absolute inset-y-0 left-0 z-40 w-64 border-r shadow-xl'
           } flex flex-col border-base-300/60 bg-base-200/95 backdrop-blur-md`}
         >
@@ -961,9 +1020,12 @@ function OnlyChatMiniPanel({
         >
           <div className='flex items-center gap-2 min-w-0'>
             <button
+              ref={historyToggleBtnRef}
               type='button'
               onClick={() => setShowHistoryDrawer((prev) => !prev)}
+              aria-expanded={showHistoryDrawer}
               className='btn btn-xs btn-ghost gap-1 px-1.5'
+              aria-label='과거 대화 목록 열기'
               title='과거 대화 목록 열기 (Ctrl+B)'
             >
               <span>🕒</span>
@@ -975,19 +1037,21 @@ function OnlyChatMiniPanel({
               <span className='text-sm'>{isImmersive ? '몰입 대화' : 'AI 어시스턴트'}</span>
             </div>
 
-            <button
-              type='button'
-              onClick={() => setIsRouterModalOpen(true)}
-              className='flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium border border-sky-400/40 bg-sky-950/40 hover:bg-sky-900/60 text-sky-200 transition-colors cursor-pointer shadow-sm truncate'
-              title='클릭하여 AI Router 로그인 및 계정 연동 상태 관리'
-            >
-              <span
-                className={`h-2 w-2 rounded-full shrink-0 ${
-                  serviceStatus.connected ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
-              />
-              <span className='opacity-90 truncate'>{serviceStatus.serviceName}</span>
-            </button>
+            {(!isImmersive || showZenTools) && (
+              <button
+                type='button'
+                onClick={() => setIsRouterModalOpen(true)}
+                className='flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium border border-sky-400/40 bg-sky-950/40 hover:bg-sky-900/60 text-sky-200 transition-colors cursor-pointer shadow-sm truncate'
+                title='클릭하여 AI Router 로그인 및 계정 연동 상태 관리'
+              >
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    serviceStatus.connected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span className='opacity-90 truncate'>{serviceStatus.serviceName}</span>
+              </button>
+            )}
           </div>
 
           <div className='flex items-center gap-1 shrink-0'>
@@ -1025,6 +1089,7 @@ function OnlyChatMiniPanel({
             <button
               type='button'
               onClick={() => setIsImmersive((prev) => !prev)}
+              aria-pressed={isImmersive}
               className={`btn btn-xs gap-1 ${isImmersive ? 'btn-primary' : 'btn-outline border-base-300'}`}
               title='몰입형 대화창 전환 (Ctrl+Shift+Z / Esc)'
             >
@@ -1310,14 +1375,9 @@ function OnlyChatMiniPanel({
                     <div className='flex items-center gap-2 opacity-60 group-hover/msg:opacity-100 transition-opacity'>
                       <button
                         type='button'
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(msg.content).then(() => {
-                            setCopiedMessageId(msg.id);
-                            setTimeout(() => setCopiedMessageId(null), 2000);
-                          });
-                        }}
+                        onClick={() => void copyMessageContent(msg.id, msg.content)}
                         className='text-[10px] hover:text-primary transition-colors'
-                        title='답변 내용 복사'
+                        title='답변 내용 복사 (최근 답변: Ctrl+Shift+C)'
                       >
                         {copiedMessageId === msg.id ? '✓ 복사됨' : '📋 복사'}
                       </button>
@@ -1569,17 +1629,20 @@ function OnlyChatMiniPanel({
               <textarea
                 ref={textareaRef}
                 rows={isImmersive ? 3 : 2}
-                className={`flex-1 resize-none bg-transparent px-2 py-1 outline-none placeholder:opacity-40 leading-relaxed font-sans ${
-                  isImmersive ? 'text-sm' : 'text-xs'
+                className={`flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1 outline-none placeholder:opacity-40 leading-relaxed font-sans ${
+                  isImmersive ? 'text-sm max-h-[200px]' : 'text-xs max-h-[140px]'
                 }`}
-                placeholder='지금까지의 대화나 첨부한 PDF, 원고에 대해 자유롭게 질문하세요 (/ 명령어 · Enter 전송)'
+                placeholder={
+                  isLoading
+                    ? '답변 생성 중... 다음 질문을 미리 입력해 둘 수 있습니다 (Esc 중지)'
+                    : '지금까지의 대화나 첨부한 PDF, 원고에 대해 자유롭게 질문하세요 (/ 명령어 · Enter 전송)'
+                }
                 value={inputText}
                 onChange={(e) => {
                   setInputText(e.target.value);
                   setSlashIndex(0);
                 }}
                 onKeyDown={handleKeyDown}
-                disabled={isLoading}
               />
               {isLoading ? (
                 <button
@@ -1614,8 +1677,8 @@ function OnlyChatMiniPanel({
               }`}
             >
               <span>
-                Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+Shift+Z 몰입 · Ctrl+B 기록 · Ctrl+Shift+N 새
-                대화 · ↑ 이전 질문
+                Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+Shift+Z 몰입 · Ctrl+Shift+Y 입력창 ·
+                Ctrl+Shift+C 복사 · Ctrl+B 기록 · Ctrl+Shift+N 새 대화 · ↑ 이전 질문
               </span>
               <span className='text-primary font-medium'>PDF 드래그앤드롭 지원</span>
             </div>
