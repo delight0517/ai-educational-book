@@ -5,6 +5,7 @@
   "windows": ["main", "updater", "reader-*"],
   "permissions": [
     "core:default",
+    "allow-aieb-recognize-ink",
     "fs:default",
     "fs:read-meta",
     "fs:allow-open",

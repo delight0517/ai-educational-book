@@ -86,6 +86,7 @@ dependencies = [
  "uuid 1.26.0",
  "walkdir",
  "windows 0.61.3",
+ "windows-collections 0.2.0",
  "winreg 0.52.0",
  "zbus 5.19.0",
  "zip 9.0.5",

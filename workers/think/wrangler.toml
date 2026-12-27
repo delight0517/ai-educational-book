@@ -1,0 +1,16 @@
+# One deploy serves the page and its AI to anyone, within Cloudflare's free daily allowance.
+# Deploy (needs the owner's Cloudflare login): npx wrangler deploy
+name = "aieb-think"
+main = "worker.js"
+compatibility_date = "2026-04-10"
+
+[assets]
+directory = "../../apps/ai-educational-book-unified/apps/readest-app/public/think"
+
+[ai]
+binding = "AI"
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 6, period = 60 }

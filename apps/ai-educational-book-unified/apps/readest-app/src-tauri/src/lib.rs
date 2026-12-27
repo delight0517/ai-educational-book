@@ -55,6 +55,7 @@ fn aieb_report_update_check_failure(
 }
 
 
+mod aieb_ink;
 mod aieb_release_updater;
 #[cfg(target_os = "windows")]
 mod desktop_controls;
@@ -871,6 +872,7 @@ pub fn run() {
             aieb_growth_engine::growth_get_village_state,
             aieb_growth_engine::growth_read_secom_profile,
             aieb_activity_tracker::growth_get_activity_time,
+            aieb_ink::aieb_recognize_ink,
             aieb_second_brain::aieb_knowledge_get_workspace,
             aieb_second_brain::aieb_knowledge_capture,
             aieb_second_brain::aieb_knowledge_delete_card,
