@@ -51,6 +51,12 @@ jobs:
             sleep 8
             xcrun simctl io "$UDID" screenshot "shots/$tab.png"
           done
+          for sheet in review cards; do
+            xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$BUNDLE" -seedDemo YES -startTab today -startSheet "$sheet"
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "shots/$sheet.png"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: aieb-ios-screenshots
