@@ -48,6 +48,10 @@ struct RootTabView: View {
         }
         .task {
             GrowthStore.seedIfNeeded(in: context)
+            #if DEBUG
+            DemoData.seedIfRequested(in: context)
+            if let tab = DemoData.startTab { router.selectedTab = tab }
+            #endif
         }
     }
 }
