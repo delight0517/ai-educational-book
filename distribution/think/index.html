@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIEB 생각 펼치기</title>
+<meta name="claude:search" content="떠다니는 생각을 적거나 손글씨로 쓰면 소재가 가지처럼 펼쳐지는 AIEB 글쓰기 도구. 가지를 눌러 더 펼치고, 마음에 드는 것을 담아 초안 재료로 복사합니다.">
+<style>
+:root{--bg:#fbf8f2;--card:#fff;--ink:#22252b;--muted:#6d717a;--line:#e4ddd0;--accent:#1f6f5c}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1b1f24;--ink:#eceae4;--muted:#9aa0aa;--line:#2e343c;--accent:#6fd3b6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 16px 80px}
+h1{font-size:22px;margin:0 0 2px}
+.muted{color:var(--muted);font-size:13px}
+.row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+input[type=text]{flex:1;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font:inherit}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:9px 13px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+#pad{display:none;margin-top:10px}
+canvas{width:100%;aspect-ratio:2/1;background:#fff;border:1px solid var(--line);border-radius:12px;touch-action:none;cursor:crosshair}
+#status{min-height:22px;margin-top:10px}
+ul{list-style:none;margin:0;padding:0}
+ul ul{margin-left:12px;padding-left:12px;border-left:2px solid var(--line)}
+.node{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px}
+.kind{font-size:12px;color:var(--accent);font-weight:600}
+.node p{margin:2px 0 8px;overflow-wrap:anywhere}
+.node button{padding:4px 10px;font-size:13px}
+.root>.node{border-color:var(--accent)}
+#basket{margin-top:28px}
+</style>
+</head>
+<body>
+<main>
+  <h1>생각 펼치기</h1>
+  <div class="muted">떠오른 걸 그냥 적고 엔터. 가지를 눌러 더 펼치고, 마음에 드는 건 담아요.</div>
+  <form id="f" class="row">
+    <input type="text" id="thought" placeholder="예: 비 오는 날엔 왜 옛날 생각이 날까" autocomplete="off" maxlength="500">
+    <button class="primary" id="go">펼치기</button>
+    <button type="button" id="hand">손글씨</button>
+  </form>
+  <div id="pad">
+    <canvas id="c" width="900" height="450" aria-label="손글씨 칸"></canvas>
+    <div class="row"><button type="button" class="primary" id="inkGo">이 글씨로 펼치기</button><button type="button" id="clear">지우기</button></div>
+  </div>
+  <div id="status" class="muted" role="status"></div>
+  <ul id="tree"></ul>
+  <section id="basket" hidden>
+    <b>담은 소재</b>
+    <ul id="picked"></ul>
+    <div class="row"><button type="button" id="copy">초안 재료로 복사</button></div>
+  </section>
+</main>
+<script>
+(() => {
+  const KEY = 'aieb.think.v1';
+  const $ = (id) => document.getElementById(id);
+  let roots = [];
+  try { roots = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(roots)); } catch {} };
+
+  // AI: Claude when opened as a Claude page, otherwise AIEB_THINK_ENDPOINT (no key in the browser).
+  let sample = null;
+  const ready = (window.claude && window.claude.use ? window.claude.use('sample').catch(() => null) : Promise.resolve(null)).then((s) => { sample = s; return s; });
+  const KINDS = ['이어지는 소재', '질문', '반대로 보면', '구체적인 장면', '다른 분야에서', '첫 문장'];
+  const ask = (seed, path) => `너는 글쓰기 소재를 넓혀 주는 도우미다. 사용자의 생각을 대신 결론 내리지 말고 뻗어 나갈 갈래를 준다.
+생각: ${JSON.stringify(seed)}
+지금까지의 흐름: ${JSON.stringify(path)}
+아래 갈래마다 하나씩, 한국어 한 문장(60자 안쪽)으로 구체적이고 서로 다르게 써라: ${KINDS.join(', ')}.
+JSON만 출력: {"read":"생각을 글자로 옮긴 것","branches":[{"kind":"갈래 이름","text":"내용"}]}`;
+
+  async function generate(seed, path, image) {
+    await ready;
+    if (sample) {
+      if (image) {
+        const limits = await sample.limits().catch(() => ({}));
+        if (!limits.images) throw new Error('이 화면에서는 손글씨를 읽을 수 없어요. 글로 적어 주세요.');
+        return sample.json(ask('(첨부한 손글씨 그림을 읽어서 그 내용을 생각으로 삼아라)', path), { images: [image] });
+      }
+      return sample.json(ask(seed, path), { cache: false });
+    }
+    if (window.AIEB_THINK_ENDPOINT) {
+      const body = new FormData();
+      body.append('prompt', ask(seed, path));
+      if (image) body.append('image', image, 'ink.png');
+      const res = await fetch(window.AIEB_THINK_ENDPOINT, { method: 'POST', body });
+      if (!res.ok) throw new Error('AI 응답을 받지 못했어요.');
+      return res.json();
+    }
+    if (image) throw new Error('손글씨 읽기는 AI가 연결된 화면에서만 돼요.');
+    // No AI connected: prompting questions only, clearly labelled.
+    return { offline: true, branches: [
+      { kind: '질문', text: `"${seed}" — 이 생각이 처음 든 순간은 언제였나요?` },
+      { kind: '반대로 보면', text: '정반대가 맞다면 어떤 모습일까요?' },
+      { kind: '구체적인 장면', text: '이 생각이 보이는 장면 하나를 적어 본다면?' },
+      { kind: '이어지는 소재', text: '이것과 닮은 경험이나 책 한 가지는?' },
+    ] };
+  }
+
+  let busy = false;
+  async function expand(node, path, image) {
+    if (busy) return;
+    busy = true; $('status').textContent = '펼치는 중이에요…'; $('go').disabled = $('inkGo').disabled = true;
+    try {
+      const out = await generate(node ? node.text : $('thought').value.trim(), path, image);
+      const branches = (Array.isArray(out && out.branches) ? out.branches : [])
+        .filter((b) => b && b.text).slice(0, 8)
+        .map((b) => ({ kind: String(b.kind || '소재'), text: String(b.text), children: [], picked: false }));
+      if (!branches.length) throw new Error('갈래를 만들지 못했어요. 한 번 더 눌러 주세요.');
+      if (node) node.children = branches;
+      else {
+        const seed = String((image ? out.read : $('thought').value) || '손글씨').trim();
+        roots.unshift({ kind: image ? '손글씨' : '내 생각', text: seed, children: branches, picked: false });
+        if (!image) $('thought').value = '';
+      }
+      save(); render();
+      $('status').textContent = out.offline ? 'AI가 연결되지 않아 질문만 보여 드려요.' : '';
+    } catch (e) {
+      $('status').textContent = e && e.code === 'rate_limited' ? '잠시 후 다시 눌러 주세요.'
+        : e && e.code ? 'AI를 쓸 수 없었어요. 사용 허용을 확인하고 다시 눌러 주세요.' : (e && e.message) || '실패했어요.';
+    } finally { busy = false; $('go').disabled = $('inkGo').disabled = false; }
+  }
+
+  const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+  const button = (label, fn) => { const b = el('button', label); b.type = 'button'; b.onclick = fn; return b; };
+  function item(node, path, top) {
+    const li = el('li', null, top ? 'root' : '');
+    const card = el('div', null, 'node');
+    card.append(el('div', node.kind, 'kind'), el('p', node.text));
+    const row = el('div', null, 'row'); row.style.marginTop = 0;
+    row.append(
+      button(node.children.length ? '다시 펼치기' : '더 펼치기', () => expand(node, [...path, node.text])),
+      button(node.picked ? '담김 ✓' : '담기', () => { node.picked = !node.picked; save(); render(); }),
+    );
+    if (top) row.append(button('지우기', () => { roots = roots.filter((r) => r !== node); save(); render(); }));
+    card.append(row); li.append(card);
+    if (node.children.length) { const ul = el('ul'); node.children.forEach((c) => ul.append(item(c, [...path, node.text]))); li.append(ul); }
+    return li;
+  }
+  const picked = () => { const out = []; const walk = (n, p) => { if (n.picked) out.push({ n, root: p || n.text }); n.children.forEach((c) => walk(c, p || n.text)); }; roots.forEach((r) => walk(r)); return out; };
+  function render() {
+    $('tree').replaceChildren(...roots.map((r) => item(r, [], true)));
+    const list = picked();
+    $('basket').hidden = !list.length;
+    $('picked').replaceChildren(...list.map(({ n }) => el('li', `· ${n.text}`)));
+  }
+
+  $('f').onsubmit = (e) => { e.preventDefault(); if ($('thought').value.trim()) expand(null, []); };
+  $('copy').onclick = async () => {
+    const md = picked().map(({ n, root }) => `- ${n.text} (${n.kind}, 출발: ${root})`).join('\n');
+    try { await navigator.clipboard.writeText(md); $('status').textContent = '복사했어요. AIEB 글쓰기에 붙여 넣으면 돼요.'; }
+    catch { $('status').textContent = '복사가 막혔어요. 목록을 길게 눌러 직접 복사해 주세요.'; }
+  };
+
+  const c = $('c'), g = c.getContext('2d');
+  let drawing = false, inked = false;
+  const wipe = () => { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); inked = false; };
+  const at = (e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * c.width, (e.clientY - r.top) / r.height * c.height]; };
+  c.onpointerdown = (e) => { c.setPointerCapture(e.pointerId); drawing = true; g.strokeStyle = '#1e293b'; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(...at(e)); };
+  c.onpointermove = (e) => { if (!drawing) return; g.lineTo(...at(e)); g.stroke(); inked = true; };
+  c.onpointerup = c.onpointercancel = () => { drawing = false; };
+  $('hand').onclick = () => { const p = $('pad'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+  $('clear').onclick = wipe;
+  $('inkGo').onclick = () => { if (!inked) { $('status').textContent = '먼저 칸에 써 주세요.'; return; } c.toBlob((b) => { if (b) expand(null, [], b); }, 'image/png'); };
+  wipe(); render();
+})();
+</script>
+</body>
+</html>
