@@ -342,5 +342,12 @@ JSON만 출력: {"related":[{"id":"노트 id","why":"이유"}],"cards":[{"kind":
   size(); render();
 })();
 </script>
+<!-- Detox 늦춤 화면 (동의한 사람만). freeze.js, detox-friction.js 는 brainwire-app 의 공용 모듈 (docs/detox-friction.md).
+     - data-api 는 freeze.js 태그에 둔다: freeze.js 가 읽힐 때 주소를 찾는다.
+     - ?harbor=1 을 잠깐 붙여 freeze.js 의 전체 화면 잠금을 끈다. AIEB 는 내 생각·손글씨를 막지 않고 늦추기만 한다. -->
+<script>window.__url = location.href; history.replaceState(history.state, '', '?harbor=1');</script>
+<script src="freeze.js" data-api="https://brainwire-f2gf.onrender.com"></script>
+<script>history.replaceState(history.state, '', window.__url); delete window.__url;</script>
+<script src="detox-friction.js"></script>
 </body>
 </html>
