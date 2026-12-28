@@ -26,6 +26,10 @@ enum DemoData {
             let start = Calendar.current.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now
             GrowthStore.recordReading(book: first, startedAt: start, seconds: minutes * 60, in: context)
         }
+        context.insert(ReviewCard(front: "**인출 연습**은 읽은 걸 떠올려 보는 공부법이에요.", back: "",
+                                  bookID: first.id, bookTitle: first.title))
+        context.insert(ReviewCard(front: "오늘 읽은 장에서 가장 남은 생각은?", back: "예시 답이에요.",
+                                  bookID: first.id, bookTitle: first.title))
         try? context.save()
     }
 

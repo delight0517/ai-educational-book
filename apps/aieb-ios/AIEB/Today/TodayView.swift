@@ -1,13 +1,18 @@
 import SwiftData
 import SwiftUI
 
-/// Home tab: today's learning loop. Stage 1 wires up reading; review cards and quizzes
-/// are shown as upcoming steps until stages 2 and 4.
+/// Home tab: today's learning loop. Stages 1 and 2 wire up reading and review cards; the
+/// quiz about what was just read waits for the tutor in stage 4.
 struct TodayView: View {
     @Environment(AppRouter.self) private var router
     @Query(sort: \Book.lastOpenedAt, order: .reverse) private var books: [Book]
     @Query(sort: \ReadingSession.startedAt, order: .reverse) private var sessions: [ReadingSession]
     @Query private var skills: [GrowthSkill]
+    @Query private var cards: [ReviewCard]
+    @Query private var reviews: [ReviewLog]
+
+    @State private var isReviewing = false
+    @State private var isShowingCards = false
 
     static let dailyGoalMinutes = 15.0
 
@@ -25,6 +30,17 @@ struct TodayView: View {
             }
             .background(Theme.ground)
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $isReviewing) { ReviewSessionView() }
+            .sheet(isPresented: $isShowingCards) { CardListView() }
+            #if DEBUG
+            .task {
+                switch UserDefaults.standard.string(forKey: "startSheet") {
+                case "review": isReviewing = true
+                case "cards": isShowingCards = true
+                default: break
+                }
+            }
+            #endif
         }
     }
 
@@ -35,7 +51,11 @@ struct TodayView: View {
     }
 
     private var streak: Int {
-        GrowthEngine.streakDays(sessionDates: sessions.map(\.startedAt))
+        GrowthEngine.streakDays(sessionDates: sessions.map(\.startedAt) + reviews.map(\.reviewedAt))
+    }
+
+    private var dueCount: Int {
+        cards.filter { $0.dueAt <= .now }.count
     }
 
     private var totalHours: Double {
@@ -90,10 +110,10 @@ struct TodayView: View {
                 number: 1,
                 tint: Theme.accent,
                 tintSoft: Theme.accentSoft,
-                title: "복습 카드",
-                detail: "잊기 직전인 것부터 보여 줄게요. 다음 단계에서 열려요.",
-                action: nil,
-                actionLabel: "준비 중"
+                title: dueCount > 0 ? "복습 카드 \(dueCount)장" : "복습 카드",
+                detail: dueCount > 0 ? "잊기 직전인 것부터 보여 줄게요." : "지금 복습할 카드는 없어요. 카드를 만들 수 있어요.",
+                action: { if dueCount > 0 { isReviewing = true } else { isShowingCards = true } },
+                actionLabel: dueCount > 0 ? "시작" : "카드"
             )
 
             if let book = continueBook {
@@ -127,6 +147,11 @@ struct TodayView: View {
                 action: nil,
                 actionLabel: "준비 중"
             )
+
+            Button("복습 카드 모두 보기 · \(cards.count)장") { isShowingCards = true }
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
 
             VStack(alignment: .leading, spacing: 6) {
                 ProgressTrack(value: minutesToday / Self.dailyGoalMinutes)

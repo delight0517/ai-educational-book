@@ -9,6 +9,7 @@ struct ReaderContainerView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var sessionStart: Date?
+    @State private var isAddingCard = false
 
     var body: some View {
         NavigationStack {
@@ -30,7 +31,15 @@ struct ReaderContainerView: View {
                         dismiss()
                     }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        isAddingCard = true
+                    } label: {
+                        Label("카드 만들기", systemImage: "rectangle.stack.badge.plus")
+                    }
+                }
             }
+            .sheet(isPresented: $isAddingCard) { AddCardView(book: book) }
         }
         .onAppear {
             book.lastOpenedAt = .now

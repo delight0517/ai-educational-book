@@ -10,6 +10,6 @@ struct AIEBApp: App {
             RootTabView()
                 .environment(router)
         }
-        .modelContainer(for: [Book.self, ReadingSession.self, GrowthSkill.self])
+        .modelContainer(for: [Book.self, ReadingSession.self, GrowthSkill.self, ReviewCard.self, ReviewLog.self])
     }
 }
