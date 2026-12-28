@@ -66,7 +66,7 @@ describe('buildClaudeInboxMarkdown', () => {
 
 describe('exportClaudeInbox', () => {
   test('writes only tagged notes that changed since the last export', async () => {
-    const writeText = vi.fn(async () => {});
+    const writeText = vi.fn(async (_path: string, _body: string, _contentType?: string) => {});
     const tagged = doc();
     const unchanged = doc({ id: 'doc-2', updatedAt: '2026-12-14T00:00:00.000Z' });
     const untagged = doc({ id: 'doc-3', body: '그냥 메모' });
@@ -88,7 +88,7 @@ describe('exportClaudeInbox', () => {
   });
 
   test('keeps unsafe ids out of the file name', async () => {
-    const writeText = vi.fn(async () => {});
+    const writeText = vi.fn(async (_path: string, _body: string, _contentType?: string) => {});
     await exportClaudeInbox({ writeText }, workspace([doc({ id: '../a/b' })]), {});
     expect(writeText.mock.calls[0]?.[0]).toBe(`${CLAUDE_INBOX_DIR}/2026-12-15-___a_b.md`);
   });
