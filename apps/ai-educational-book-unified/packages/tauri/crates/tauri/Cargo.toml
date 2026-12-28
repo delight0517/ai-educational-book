@@ -184,7 +184,6 @@ http-range = "0.1.5"
 [features]
 default = [
   "wry",
-  "compression",
   "common-controls-v6",
   "dynamic-acl",
   "x11",

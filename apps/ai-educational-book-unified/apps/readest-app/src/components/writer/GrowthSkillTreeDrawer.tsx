@@ -76,6 +76,34 @@ interface RecallQuizPlan {
   isQuizRequest: boolean;
   cues: RecallQuizCue[];
 }
+export interface StudyTimeTotals {
+  aiebSeconds: number;
+  millieSeconds: number;
+}
+
+export interface StudyTimeLedger {
+  totals: StudyTimeTotals;
+  bySkill: Record<string, StudyTimeTotals>;
+  lastUpdatedUnix: number;
+  supported: boolean;
+}
+
+function formatStudyDuration(seconds: number): string {
+  const totalMinutes = Math.floor(Math.max(0, seconds) / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return minutes + '분';
+  if (minutes === 0) return hours + '시간';
+  return hours + '시간 ' + minutes + '분';
+}
+
+function treeStageForHours(hours: number): number {
+  if (hours >= 100) return 5;
+  if (hours >= 25) return 4;
+  if (hours >= 8) return 3;
+  if (hours >= 2) return 2;
+  return 1;
+}
 export interface GrowthDatabase {
   skills: SkillNode[];
   active_skill_id: string | null;
@@ -103,6 +131,7 @@ export default function GrowthSkillTreeDrawer({
   onOpen3DForest,
 }: GrowthSkillTreeDrawerProps) {
   const [db, setDb] = useState<GrowthDatabase | null>(null);
+  const [studyTime, setStudyTime] = useState<StudyTimeLedger | null>(null);
   const [tab, setTab] = useState<'skill' | 'selah' | 'researchers' | 'notion'>('skill');
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillGoal, setNewSkillGoal] = useState('');
@@ -135,14 +164,19 @@ export default function GrowthSkillTreeDrawer({
       const state = await invoke<GrowthDatabase>('growth_get_state');
       setDb(state);
       setStaleDays(state.recall_exclude_older_than_days);
+      const activityTime = await invoke<StudyTimeLedger>('growth_get_activity_time').catch(() => null);
+      setStudyTime(activityTime);
     } catch (e) {
       setStatusMsg(`Rust 성장 엔진 연결 대기: ${String(e)}`);
     }
   };
   useEffect(() => {
-    if (isOpen) {
-      void loadState();
-    }
+    if (!isOpen) return;
+    void loadState();
+    const timer = window.setInterval(() => {
+      void invoke<StudyTimeLedger>('growth_get_activity_time').then(setStudyTime).catch(() => {});
+    }, 10_000);
+    return () => window.clearInterval(timer);
   }, [isOpen]);
   useEffect(() => {
     if (!isOpen || tab !== 'notion') return;
@@ -201,12 +235,22 @@ export default function GrowthSkillTreeDrawer({
     const now = Date.now();
     setReadingStartedAt(now);
     setReadingClockNow(now);
-    setStatusMsg('독서 시간 기록을 시작했습니다. 종료하면 실제 경과 시간이 저장됩니다.');
+    setStatusMsg(
+      studyTime?.supported
+        ? '타이머를 시작했습니다. AIEB와 밀리 전경 시간이 각각 자동 누적되며, 종료 시 중복 저장하지 않습니다.'
+        : '독서 시간 기록을 시작했습니다. 종료하면 실제 경과 시간이 저장됩니다.',
+    );
   };
   const handleStopReading = async () => {
     if (readingStartedAt === null) return;
     const elapsedMs = Math.max(0, Date.now() - readingStartedAt);
     setReadingStartedAt(null);
+    if (studyTime?.supported) {
+      setStatusMsg(
+        'AIEB와 밀리의 전경 시간이 앱별로 자동 누적되었습니다. 타이머 시간은 중복 저장하지 않았습니다.',
+      );
+      return;
+    }
     if (elapsedMs < 180_000) {
       setStatusMsg('3분 미만의 독서 시간은 기록하지 않았습니다.');
       return;
@@ -597,10 +641,27 @@ export default function GrowthSkillTreeDrawer({
           {tab === 'skill' && db && (
             <>
               {' '}
+              <div className='rounded-xl border border-base-300 bg-base-200/40 p-3 space-y-2' aria-label='자동 학습 시간'>
+                <div className='font-semibold'>AIEB · 밀리 자동 학습시간</div>
+                {studyTime?.supported ? (
+                  <div className='flex flex-wrap gap-x-4 gap-y-1 opacity-80'>
+                    <span>AIEB {formatStudyDuration(studyTime.totals.aiebSeconds)}</span>
+                    <span>밀리의 서재 {formatStudyDuration(studyTime.totals.millieSeconds)}</span>
+                    <span>합계 {formatStudyDuration(studyTime.totals.aiebSeconds + studyTime.totals.millieSeconds)}</span>
+                  </div>
+                ) : (
+                  <div className='opacity-70'>Windows에서 AIEB 또는 밀리 창이 앞에 있을 때만 기록합니다.</div>
+                )}
+                <p className='opacity-60'>{studyTime?.supported ? '전경 앱 하나의 시간만 앱별로 누적하고, 선택된 성장 스킬 시간에 합산합니다. 수동 타이머를 켜도 자동 기록은 계속되며 중복 저장하지 않습니다.' : '전경 앱 감지가 지원되지 않는 환경에서는 수동 타이머 종료 시 밀리 학습 시간으로 기록합니다.'}</p>
+              </div>
               <div className='grid grid-cols-1 md:grid-cols-2 gap-3'>
                 {' '}
                 {db.skills.map((s) => {
-                  const pct = Math.min(100, (s.logged_hours / s.target_hours) * 100);
+                  const appTime = studyTime?.bySkill[s.id];
+                  const trackedHours = ((appTime?.aiebSeconds ?? 0) + (appTime?.millieSeconds ?? 0)) / 3600;
+                  const loggedHours = s.logged_hours + trackedHours;
+                  const treeStage = Math.max(s.tree_stage, treeStageForHours(loggedHours));
+                  const pct = Math.min(100, (loggedHours / s.target_hours) * 100);
                   return (
                     <div
                       key={s.id}
@@ -611,7 +672,7 @@ export default function GrowthSkillTreeDrawer({
                         {' '}
                         <span className='font-bold text-sm'>{s.name}</span>{' '}
                         <span className='badge badge-xs badge-success'>
-                          나무 Lv.{s.tree_stage}
+                          나무 Lv.{treeStage}
                         </span>{' '}
                       </div>{' '}
                       <p className='opacity-70'>{s.problem_goal}</p>{' '}
@@ -624,7 +685,7 @@ export default function GrowthSkillTreeDrawer({
                         {' '}
                         <span>
                           {' '}
-                          {s.logged_hours.toFixed(1)}h / {s.target_hours}h{' '}
+                          {loggedHours.toFixed(1)}h / {s.target_hours}h{' '}
                         </span>{' '}
                         <span>
                           {' '}

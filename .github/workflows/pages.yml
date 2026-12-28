@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'distribution/index.html'
+      - 'distribution/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

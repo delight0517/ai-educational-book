@@ -15,13 +15,15 @@ interface GoogleDriveSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   workspace: BookWorkspace | null;
-  onWorkspaceSynced: (newWorkspace: BookWorkspace) => void;
+  prepareSync: () => Promise<BookWorkspace>;
+  onWorkspaceSynced: (snapshot: BookWorkspace, newWorkspace: BookWorkspace) => void;
 }
 
 export default function GoogleDriveSyncModal({
   isOpen,
   onClose,
   workspace,
+  prepareSync,
   onWorkspaceSynced,
 }: GoogleDriveSyncModalProps) {
   const [status, setStatus] = useState<GoogleDriveSyncStatus>({
@@ -97,8 +99,9 @@ export default function GoogleDriveSyncModal({
     setIsSyncing(true);
     setFeedback({ type: 'info', message: 'Google Drive 클라우드와 양방향 동기화 중...' });
     try {
-      const result = await syncBookWorkspaceWithGoogleDrive(workspace);
-      onWorkspaceSynced(result.workspace);
+      const snapshot = await prepareSync();
+      const result = await syncBookWorkspaceWithGoogleDrive(snapshot);
+      onWorkspaceSynced(snapshot, result.workspace);
       await refreshStatus();
       setFeedback({
         type: 'success',

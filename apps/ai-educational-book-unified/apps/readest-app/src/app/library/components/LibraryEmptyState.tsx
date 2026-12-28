@@ -1,12 +1,13 @@
 import * as React from 'react';
 import clsx from 'clsx';
-import { PiBooks } from 'react-icons/pi';
+import { PiBooks, PiNotePencil } from 'react-icons/pi';
 
 import { useEnv } from '@/context/EnvContext';
 import { useAuth } from '@/context/AuthContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { navigateToLogin } from '@/utils/nav';
+import { useNotebookStore } from '@/store/notebookStore';
 import LibraryImportButton from './LibraryImportButton';
 
 interface LibraryEmptyStateProps {
@@ -18,6 +19,7 @@ const LibraryEmptyState: React.FC<LibraryEmptyStateProps> = ({ onImport }) => {
   const { appService } = useEnv();
   const { user } = useAuth();
   const router = useAppRouter();
+  const { setNotebookVisible } = useNotebookStore();
   const isMobile = appService?.isMobile ?? false;
 
   return (
@@ -34,8 +36,16 @@ const LibraryEmptyState: React.FC<LibraryEmptyStateProps> = ({ onImport }) => {
         </p>
         <div className='flex w-full max-w-xs flex-col gap-3'>
           <LibraryImportButton onImport={onImport} primary />
-          {/* TODO: add a 'Browse free catalogs' secondary action that opens the
-              OPDS dialog (handleShowOPDSDialog) once we settle on placement. */}
+          <button
+            type='button'
+            className={clsx(
+              'flex w-full items-center justify-center gap-2 rounded-xl bg-base-300 px-4 py-3 text-sm font-medium transition hover:bg-base-400',
+            )}
+            onClick={() => setNotebookVisible(true)}
+          >
+            <PiNotePencil aria-hidden='true' className='size-5' />
+            {_('Start new note (set_note)')}
+          </button>
           {!user && (
             <button
               type='button'

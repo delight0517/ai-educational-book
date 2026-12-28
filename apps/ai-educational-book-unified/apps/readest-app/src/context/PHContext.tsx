@@ -5,14 +5,22 @@ import { ReactNode } from 'react';
 import { PostHogProvider } from 'posthog-js/react';
 import { applyPostHogConsent, getTelemetryDecision } from '@/utils/telemetry';
 import { getAppVersion } from '@/utils/version';
-import { decodePublicConfig } from '@/utils/decodePublicConfig';
+
+const decodeSafe = (val?: string) => {
+  if (!val) return '';
+  try {
+    return atob(val);
+  } catch {
+    return '';
+  }
+};
 
 const posthogUrl =
   process.env['NEXT_PUBLIC_POSTHOG_HOST'] ||
-  decodePublicConfig(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_URL_BASE64']);
+  decodeSafe(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_URL_BASE64']);
 const posthogKey =
   process.env['NEXT_PUBLIC_POSTHOG_KEY'] ||
-  decodePublicConfig(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_KEY_BASE64']);
+  decodeSafe(process.env['NEXT_PUBLIC_DEFAULT_POSTHOG_KEY_BASE64']);
 
 let initialized = false;
 
@@ -27,7 +35,7 @@ export const initPostHog = () => {
     initialized ||
     typeof window === 'undefined' ||
     process.env['NODE_ENV'] !== 'production' ||
-    (!posthogKey || !posthogUrl)
+    !posthogKey
   ) {
     return;
   }

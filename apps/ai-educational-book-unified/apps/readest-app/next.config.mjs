@@ -28,10 +28,8 @@ const nextConfig = {
   // tree (see Dockerfile) so it can ship only the traced runtime; all other
   // web builds fall back to the default server output.
   output: exportOutput ? 'export' : standaloneOutput ? 'standalone' : undefined,
-  // Emit browser source maps for the Tauri export build so Sentry can
-  // symbolicate crashes. `scripts/upload-sourcemaps.mjs` uploads them after the
-  // build and strips the .map files, so they never ship inside the app bundle.
-  productionBrowserSourceMaps: exportOutput,
+  // Enable source maps only for dedicated symbolication builds.
+  productionBrowserSourceMaps: exportOutput && process.env['AIEB_BUILD_SOURCEMAPS'] === 'true',
   // Monorepo: trace from the repo root so workspace packages land in the
   // standalone tree. Only relevant to — and only set for — the Docker build.
   outputFileTracingRoot: standaloneOutput ? path.join(__dirname, '../../') : undefined,
@@ -43,12 +41,7 @@ const nextConfig = {
   },
   devIndicators: false,
   experimental: {
-    // Dev caching is on by default since Next 16.1. We deliberately turn OFF
-    // Turbopack's build cache, which Next 16.4 enables by default: a build
-    // interrupted mid-compile leaves a partial cache that the next build
-    // mishandles, fanning out workers until it exhausts RAM, and a warm cache
-    // can abort with a turbo-tasks panic (`get_disjoint_mut` was called with
-    // equal keys) when the import graph changes.
+    agentUpgrade: 'security',
     turbopackFileSystemCacheForDev: true,
     turbopackFileSystemCacheForBuild: false,
     // `middleware.ts` matches /api/*, so Next buffers a clone of every request
@@ -71,6 +64,7 @@ const nextConfig = {
     // `next start`, since Cloudflare and Vercel never reach this code path, so
     // the tighter budget is worth more there than the last 8MB of an upload.
     proxyClientMaxBodySize: standaloneOutput ? 1024 * 1024 * 1024 : 32 * 1024 * 1024,
+    agentUpgrade: 'security',
   },
   // Configure assetPrefix or else the server won't properly resolve your assets.
   assetPrefix: '',

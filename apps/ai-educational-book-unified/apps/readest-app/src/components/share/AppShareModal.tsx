@@ -1,7 +1,16 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { isTauriAppPlatform } from '@/services/environment';
+import { saveBookWorkspace, type BookDocument, type BookWorkspace } from '@/services/bookDocuments';
+import {
+  PORTABLE_BOOK_FILE_EXTENSION,
+  type ConflictResolutionPolicy,
+  createPortableBookPackage,
+  importPortableBookPackage,
+  parsePortableBookPackage,
+  serializePortableBookPackage,
+} from '@/services/portableBookPackage';
 
 interface AiRouterGitHubAccount {
   id: string;
@@ -32,6 +41,8 @@ interface AppShareModalProps {
   documentId?: string;
   documentTitle?: string;
   documentBody?: string;
+  workspace?: BookWorkspace | null;
+  onWorkspaceUpdated?: (workspace: BookWorkspace) => void;
   onSharedNoteJoined?: (payload: {
     shareCode: string;
     permission: 'read' | 'write';
@@ -76,6 +87,8 @@ export default function AppShareModal({
   documentId,
   documentTitle = '제목 없는 문서',
   documentBody = '',
+  workspace = null,
+  onWorkspaceUpdated,
   onSharedNoteJoined,
 }: AppShareModalProps) {
   const [copiedType, setCopiedType] = useState<'page' | 'zip' | 'notion' | 'github' | 'share' | 'collab' | null>(
@@ -92,6 +105,10 @@ export default function AppShareModal({
   const [githubError, setGithubError] = useState<string | null>(null);
   const [publishedGist, setPublishedGist] = useState<GitHubPublishRecord | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [packageConflictPolicy, setPackageConflictPolicy] =
+    useState<ConflictResolutionPolicy>('keep_both_with_backup');
+  const [packageStatusMsg, setPackageStatusMsg] = useState<string | null>(null);
+  const packageFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshGitHubStatus = useCallback(async () => {
     if (!isTauriAppPlatform()) return;
@@ -605,6 +622,107 @@ export default function AppShareModal({
             </div>
 
             {collabMsg && <div className='text-[11px] text-[#d4884e]'>{collabMsg}</div>}
+          </div>
+
+          {/* Card 0.5: Portable Book Package (.aieb-book.json) Export & Backup-Safe Import */}
+          <div className='rounded-xl border border-[#383129] bg-[#24201c] p-3.5 space-y-2.5'>
+            <div className='flex items-center justify-between gap-2'>
+              <span className='text-sm font-semibold text-[#f5efe6]'>
+                🗂️ 휴대용 책 패키지 (.aieb-book.json) 내보내기 · 가져오기
+              </span>
+              <span className='rounded px-2 py-0.5 text-[10px] font-bold bg-[#342d25] text-[#d4884e] border border-[#443a30]'>
+                원본 백업 보존
+              </span>
+            </div>
+            <p className='text-xs text-[#bfaea0]'>
+              본문, 메타데이터, 인라인 이미지 자산, 버전 이력을 단일 패키지로 저장합니다. 가져오기 시 기존 로컬 원본은 자동 백업됩니다.
+            </p>
+            <div className='flex flex-wrap items-center gap-2'>
+              <select
+                aria-label='충돌 해결 정책'
+                value={packageConflictPolicy}
+                onChange={(e) => setPackageConflictPolicy(e.target.value as ConflictResolutionPolicy)}
+                className='select select-xs bg-[#181512] border-[#383129] text-[#e8ded2]'
+              >
+                <option value='keep_both_with_backup'>충돌 시 양쪽 모두 보존 (사본 생성)</option>
+                <option value='prefer_latest_timestamp'>최신 수정 시각 우선</option>
+                <option value='prefer_local'>로컬 원본 유지</option>
+              </select>
+              <button
+                type='button'
+                onClick={() => {
+                  const activeDoc: BookDocument =
+                    workspace?.documents.find((d) => d.id === (documentId || workspace.activeId)) ?? {
+                      id: documentId || `book-export-${Date.now()}`,
+                      title: documentTitle,
+                      body: documentBody,
+                      createdAt: new Date().toISOString(),
+                      updatedAt: new Date().toISOString(),
+                      filePath: null,
+                      fileDirty: false,
+                      legacyMirrorRevision: 'export',
+                    };
+                  const pkg = createPortableBookPackage(activeDoc, {
+                    permission: sharePermission,
+                    conflictPolicy: packageConflictPolicy,
+                  });
+                  const jsonText = serializePortableBookPackage(pkg);
+                  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  const safeName = (activeDoc.title || 'book').replace(/[\\/:*?"<>|]/g, '_');
+                  link.href = url;
+                  link.download = `${safeName}${PORTABLE_BOOK_FILE_EXTENSION}`;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                  setPackageStatusMsg(
+                    `패키지 내보내기 완료 (자산 ${pkg.assets.length}개, 버전 이력 ${pkg.versionHistory.length}건 포함).`,
+                  );
+                }}
+                className='btn btn-xs bg-[#d4884e] text-[#181512] hover:bg-[#e09960] border-transparent font-semibold'
+              >
+                패키지 내보내기
+              </button>
+              <input
+                ref={packageFileInputRef}
+                type='file'
+                accept='.json,.aieb-book.json'
+                className='hidden'
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    const pkg = parsePortableBookPackage(text);
+                    const baseWorkspace: BookWorkspace = workspace ?? {
+                      activeId: documentId || '',
+                      documents: [],
+                    };
+                    const result = importPortableBookPackage(baseWorkspace, pkg, {
+                      conflictPolicy: packageConflictPolicy,
+                    });
+                    await saveBookWorkspace(result.workspace);
+                    onWorkspaceUpdated?.(result.workspace);
+                    setPackageStatusMsg(
+                      result.conflictDetected
+                        ? `가져오기 완료 (${result.resolution}, 백업 ID: ${result.backupId ?? '저장됨'}).`
+                        : `새 책 패키지 '${result.importedDocument.title}'를 가져왔습니다 (원본 백업 완료).`,
+                    );
+                  } catch (err) {
+                    setPackageStatusMsg(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+              />
+              <button
+                type='button'
+                onClick={() => packageFileInputRef.current?.click()}
+                className='btn btn-xs bg-[#2a241e] text-[#e8ded2] border-[#4a3e32] hover:bg-[#342d25]'
+              >
+                패키지 가져오기
+              </button>
+            </div>
+            {packageStatusMsg && <div className='text-[11px] text-[#8cf0d0]'>{packageStatusMsg}</div>}
           </div>
 
           {/* Card 1: Official Web Page */}

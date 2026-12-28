@@ -285,6 +285,18 @@ export interface WebDAVSettings {
   providerSelectedAt?: number;
 }
 
+export interface BlueCloudSettings {
+  enabled: boolean;
+  syncProgress?: boolean;
+  syncNotes?: boolean;
+  syncBooks?: boolean;
+  fullSync?: boolean;
+  strategy?: KOSyncStrategy;
+  deviceId?: string;
+  lastSyncedAt?: number;
+  providerSelectedAt?: number;
+}
+
 /**
  * Google Drive file-sync settings. A second file-sync backend alongside
  * {@link WebDAVSettings}, sharing the same engine, sub-toggles, and strategy
@@ -305,6 +317,18 @@ export interface GoogleDriveSettings {
   deviceId?: string;
   lastSyncedAt?: number;
   /** See {@link WebDAVSettings.providerSelectedAt}. */
+  providerSelectedAt?: number;
+}
+
+export interface BlueCloudSettings {
+  enabled: boolean;
+  syncProgress?: boolean;
+  syncNotes?: boolean;
+  syncBooks?: boolean;
+  fullSync?: boolean;
+  strategy?: KOSyncStrategy;
+  deviceId?: string;
+  lastSyncedAt?: number;
   providerSelectedAt?: number;
 }
 
@@ -336,6 +360,18 @@ export interface S3Settings {
   providerSelectedAt?: number;
 }
 
+export interface BlueCloudSettings {
+  enabled: boolean;
+  syncProgress?: boolean;
+  syncNotes?: boolean;
+  syncBooks?: boolean;
+  fullSync?: boolean;
+  strategy?: KOSyncStrategy;
+  deviceId?: string;
+  lastSyncedAt?: number;
+  providerSelectedAt?: number;
+}
+
 /**
  * Microsoft OneDrive file-sync settings. An OAuth-based file-sync backend
  * alongside {@link GoogleDriveSettings}, storing data in the Graph App Folder
@@ -358,6 +394,18 @@ export interface OneDriveSettings {
   providerSelectedAt?: number;
 }
 
+export interface BlueCloudSettings {
+  enabled: boolean;
+  syncProgress?: boolean;
+  syncNotes?: boolean;
+  syncBooks?: boolean;
+  fullSync?: boolean;
+  strategy?: KOSyncStrategy;
+  deviceId?: string;
+  lastSyncedAt?: number;
+  providerSelectedAt?: number;
+}
+
 /**
  * iCloud Drive file-sync settings. Available only in the iOS/macOS Tauri
  * apps: the backend is the app's ubiquity container, synced by the OS. No
@@ -374,6 +422,18 @@ export interface ICloudSettings {
   deviceId?: string;
   lastSyncedAt?: number;
   /** See {@link WebDAVSettings.providerSelectedAt}. */
+  providerSelectedAt?: number;
+}
+
+export interface BlueCloudSettings {
+  enabled: boolean;
+  syncProgress?: boolean;
+  syncNotes?: boolean;
+  syncBooks?: boolean;
+  fullSync?: boolean;
+  strategy?: KOSyncStrategy;
+  deviceId?: string;
+  lastSyncedAt?: number;
   providerSelectedAt?: number;
 }
 
@@ -639,6 +699,7 @@ export interface SystemSettings {
   s3: S3Settings;
   onedrive: OneDriveSettings;
   icloud: ICloudSettings;
+  bluecloud: BlueCloudSettings;
 
   aiSettings: AISettings;
   /**

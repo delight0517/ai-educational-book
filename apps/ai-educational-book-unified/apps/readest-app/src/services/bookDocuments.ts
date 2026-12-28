@@ -1,4 +1,5 @@
 export type BookDocument = {
+  parentId?: string | null;
   id: string;
   title: string;
   body: string;
@@ -225,6 +226,45 @@ export const createBookDocument = (workspace: BookWorkspace, title = '새 책'):
     legacyMirrorRevision: createMirrorRevision(),
   };
   return { activeId: document.id, documents: [document, ...workspace.documents] };
+};
+
+export const canMoveBookDocument = (workspace: BookWorkspace, id: string, parentId: string | null): boolean => {
+  const documents = new Map(workspace.documents.map((doc) => [doc.id, doc]));
+  if (!documents.has(id)) return false;
+  const seen = new Set([id]);
+  let cursor = parentId;
+  while (cursor) {
+    if (seen.has(cursor) || !documents.has(cursor)) return false;
+    seen.add(cursor);
+    cursor = documents.get(cursor)?.parentId || null;
+  }
+  return true;
+};
+
+export const moveBookDocument = (workspace: BookWorkspace, id: string, parentId: string | null): BookWorkspace => {
+  if (!canMoveBookDocument(workspace, id, parentId)) return workspace;
+  const doc = workspace.documents.find((item) => item.id === id);
+  if ((doc?.parentId || null) === parentId) return workspace;
+  const updatedAt = new Date().toISOString();
+  return { ...workspace, documents: workspace.documents.map((item) => item.id === id ? { ...item, parentId, updatedAt } : item) };
+};
+
+export const listBookPages = (documents: BookDocument[]): { document: BookDocument; depth: number }[] => {
+  const workspace = { activeId: '', documents };
+  const children = new Map<string | null, BookDocument[]>();
+  for (const doc of documents) {
+    const parent = doc.parentId && canMoveBookDocument(workspace, doc.id, doc.parentId) ? doc.parentId : null;
+    children.set(parent, [...(children.get(parent) || []), doc]);
+  }
+  const result: { document: BookDocument; depth: number }[] = [];
+  const visit = (parent: string | null, depth: number) => {
+    for (const document of children.get(parent) || []) {
+      result.push({ document, depth });
+      visit(document.id, depth + 1);
+    }
+  };
+  visit(null, 0);
+  return result;
 };
 
 export const selectBookDocument = (workspace: BookWorkspace, id: string): BookWorkspace => {

@@ -1,6 +1,6 @@
 import { Fzf, FzfResultItem, byLengthAsc } from 'fzf';
 import { SettingsPanelType } from '@/components/settings/SettingsDialog';
-import { RiFontSize, RiDashboardLine, RiTranslate, RiShareLine } from 'react-icons/ri';
+import { RiFontSize, RiDashboardLine, RiTranslate, RiShareLine, RiSunLine } from 'react-icons/ri';
 import { VscSymbolColor } from 'react-icons/vsc';
 import { LiaHandPointerSolid } from 'react-icons/lia';
 import { IoAccessibilityOutline } from 'react-icons/io5';
@@ -156,6 +156,7 @@ const panelIcons: Record<SettingsPanelType, IconType> = {
   AI: PiRobot,
   Integrations: RiShareLine,
   Custom: IoAccessibilityOutline,
+  SkyDesktop: RiSunLine,
 };
 
 // font panel items
@@ -999,3 +1000,4 @@ export const trackCommandUsage = (commandId: string): void => {
     // ignore errors
   }
 };
+

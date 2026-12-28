@@ -21,6 +21,7 @@ const prebundled = [
 ];
 
 export default defineConfig({
+  cacheDir: process.env.AIEB_VITEST_CACHE_DIR || undefined,
   plugins: [tsconfigPaths(), react()],
   resolve: {
     alias: {
@@ -54,8 +55,8 @@ export default defineConfig({
     // imported as dayjs/locale/* would register into another dayjs copy.
     deps: {
       optimizer: {
-        client: { enabled: true, include: prebundled },
-        ssr: { enabled: true, include: prebundled },
+        client: { enabled: !process.env.AIEB_VITEST_CACHE_DIR, include: prebundled },
+        ssr: { enabled: !process.env.AIEB_VITEST_CACHE_DIR, include: prebundled },
       },
     },
     setupFiles: ['./vitest.setup.ts'],

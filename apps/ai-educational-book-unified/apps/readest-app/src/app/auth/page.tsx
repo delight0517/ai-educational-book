@@ -305,7 +305,10 @@ export default function AuthPage() {
 
   useEffect(() => {
     setIsMounted(true);
-  }, []);
+    // Auto-bypass to library/note
+    const redirectTo = new URLSearchParams(window.location.search).get('redirect');
+    router.replace(redirectTo ?? '/library');
+  }, [router]);
 
   if (!isMounted) {
     return null;

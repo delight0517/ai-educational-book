@@ -3392,7 +3392,8 @@ export class Paginator extends HTMLElement {
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated') && !this.hasAttribute('eink')) {
+        if ((reason === 'snap' || smooth) && !this.hasAttribute('eink')
+            && (this.hasAttribute('animated') || (this.scrolled && smooth))) {
             // Layered turn styles: snapshot the outgoing page and animate it
             // over the live, stationary incoming page (readest#555). Works
             // for every writing mode since the snapshot is axis-agnostic —
@@ -4360,8 +4361,25 @@ export class Paginator extends HTMLElement {
     async pan(dx, dy) {
         if (this.#locked) return
         this.#locked = true
-        this.scrollBy(dx, dy)
-        this.#locked = false
+        try {
+            if (!this.#scrollBounds || this.hasAttribute('eink') || document.hidden) {
+                this.scrollBy(dx, dy)
+                return
+            }
+            const delta = this.#vertical ? dy : dx
+            const [offset, a, b] = this.#scrollBounds
+            const rtl = this.#rtl && !this.#vertical
+            const min = rtl ? offset - b : offset - a
+            const max = rtl ? offset + a : offset + b
+            const start = this.containerPosition
+            const target = Math.max(min, Math.min(max, start + delta))
+            if (Math.abs(target - start) < 0.5) return
+            await rafAnimateScroll(start, target, 160, easeOutQuad, x => {
+                this.containerPosition = x
+            })
+        } finally {
+            this.#locked = false
+        }
     }
     async prevSection() {
         return this.#goToUnit(await this.#adjacentUnit(-1))

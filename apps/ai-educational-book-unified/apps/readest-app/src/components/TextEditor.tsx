@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import React, { useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
+import React, { useCallback, useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 
 interface TextEditorProps {
   value: string;
@@ -53,6 +53,43 @@ const TextEditor = forwardRef<TextEditorRef, TextEditorProps>(
     ref,
   ) => {
     const editorRef = useRef<HTMLTextAreaElement>(null);
+    const resizeRafRef = useRef<number | null>(null);
+
+    const adjustHeight = useCallback(() => {
+      if (!editorRef.current) return;
+      editorRef.current.style.height = 'auto';
+      const scrollHeight = editorRef.current.scrollHeight;
+
+      const computedLineHeight = parseInt(getComputedStyle(editorRef.current).lineHeight) || 20;
+      const maxHeight = maxRows ? computedLineHeight * maxRows : Infinity;
+      const minHeight = computedLineHeight * minRows;
+
+      const finalHeight = Math.min(Math.max(scrollHeight, minHeight), maxHeight);
+      editorRef.current.style.height = `${finalHeight}px`;
+    }, [maxRows, minRows]);
+
+    const scheduleAdjustHeight = useCallback(() => {
+      if (resizeRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(resizeRafRef.current);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        resizeRafRef.current = requestAnimationFrame(() => {
+          resizeRafRef.current = null;
+          adjustHeight();
+        });
+      } else {
+        adjustHeight();
+      }
+    }, [adjustHeight]);
+
+    useEffect(() => {
+      return () => {
+        if (resizeRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(resizeRafRef.current);
+          resizeRafRef.current = null;
+        }
+      };
+    }, []);
 
     useImperativeHandle(ref, () => ({
       focus: () => {
@@ -67,7 +104,7 @@ const TextEditor = forwardRef<TextEditorRef, TextEditorProps>(
       setValue: (newValue: string) => {
         if (editorRef.current) {
           editorRef.current.value = newValue;
-          if (autoResize) adjustHeight();
+          if (autoResize) scheduleAdjustHeight();
         }
       },
       getElement: () => editorRef.current,
@@ -81,35 +118,16 @@ const TextEditor = forwardRef<TextEditorRef, TextEditorProps>(
 
     useEffect(() => {
       if (autoResize && editorRef.current) {
-        editorRef.current.value = value;
-        adjustHeight();
+        if (editorRef.current.value !== value) {
+          editorRef.current.value = value;
+        }
+        scheduleAdjustHeight();
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value]);
 
-    const adjustHeight = () => {
-      if (editorRef.current) {
-        editorRef.current.style.height = 'auto';
-        const scrollHeight = editorRef.current.scrollHeight;
-
-        // Calculate max height based on maxRows
-        let maxHeight = Infinity;
-        if (maxRows) {
-          const lineHeight = parseInt(getComputedStyle(editorRef.current).lineHeight);
-          maxHeight = lineHeight * maxRows;
-        }
-
-        // Calculate min height based on minRows
-        const lineHeight = parseInt(getComputedStyle(editorRef.current).lineHeight) || 20;
-        const minHeight = lineHeight * minRows;
-
-        const finalHeight = Math.min(Math.max(scrollHeight, minHeight), maxHeight);
-        editorRef.current.style.height = `${finalHeight}px`;
-      }
-    };
-
     const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      if (autoResize) adjustHeight();
+      if (autoResize) scheduleAdjustHeight();
       onChange(e.target.value);
     };
 

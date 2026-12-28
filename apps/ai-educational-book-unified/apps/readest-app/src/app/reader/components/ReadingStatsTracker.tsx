@@ -21,6 +21,35 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { eventDispatcher } from '@/utils/event';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+const RECENT_BOOK_KEY = 'aieb:recent-book-for-writing-time:v1';
+const PENDING_WRITING_KEY = 'aieb:pending-writing-time:v1';
+
+interface PendingWritingTime {
+  id: string;
+  bookHash: string;
+  startTime: number;
+  duration: number;
+}
+
+const readPendingWritingTime = (): PendingWritingTime[] => {
+  try {
+    const value = localStorage.getItem(PENDING_WRITING_KEY);
+    if (!value) return [];
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PendingWritingTime =>
+        !!item &&
+        typeof item.id === 'string' &&
+        typeof item.bookHash === 'string' &&
+        Number.isFinite(item.startTime) &&
+        Number.isFinite(item.duration) &&
+        item.duration > 0,
+    );
+  } catch {
+    return [];
+  }
+};
 
 // Statistics are best-effort telemetry: a failed write or sync (e.g. the
 // statistics DB torn down mid-flight on app teardown -> "database ... not
@@ -163,6 +192,43 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
     armIdle();
   };
 
+  // Note writing happens in the separate /writer window. Its elapsed time is
+  // queued in localStorage and folded into this book when the reader is focused
+  // again, so only the reader window writes to statistics.db.
+  const flushPendingWriting = async (): Promise<void> => {
+    const db = dbRef.current;
+    const pageInfo = getBookProgress(bookKey)?.pageinfo;
+    if (!db || !bookMd5 || !pageInfo) return;
+
+    const all = readPendingWritingTime();
+    const matching = all.filter((item) => item.bookHash === bookMd5);
+    if (matching.length === 0) return;
+
+    try {
+      const idBook = await db.upsertBook({ bookMd5, title, authors });
+      const page = (pageInfo.current ?? 0) + 1;
+      const totalPages = pageInfo.total || 1;
+      for (const item of matching) {
+        await db.insertPageEvent(idBook, {
+          page,
+          startTime: item.startTime,
+          duration: item.duration,
+          totalPages,
+        });
+      }
+      await db.recomputeBookTotals(idBook);
+
+      const consumed = new Set(matching.map((item) => item.id));
+      const remaining = readPendingWritingTime().filter((item) => !consumed.has(item.id));
+      if (remaining.length === 0) localStorage.removeItem(PENDING_WRITING_KEY);
+      else localStorage.setItem(PENDING_WRITING_KEY, JSON.stringify(remaining));
+      schedulePush();
+    } catch (err) {
+      // Keep queued time for a later reader focus if the stats DB is busy.
+      console.warn('[stats] failed to fold note-writing time into reading stats:', err);
+    }
+  };
+
   // Page changes drive the tracker.
   useEffect(() => {
     if (ttsPlayingRef.current) return;
@@ -194,18 +260,47 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookKey]);
 
-  // Tab/window visibility.
+  // Remember the most recently foregrounded book for the writer window. Blur
+  // also pauses page dwell because Tauri reader windows can lose focus without
+  // changing document.visibilityState.
   useEffect(() => {
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') {
-        if (idleRef.current) clearTimeout(idleRef.current);
-        void persist(coreRef.current.onHide(nowSec()));
+    const rememberCurrentBook = () => {
+      if (!bookMd5 || !getBookProgress(bookKey)?.pageinfo) return;
+      try {
+        localStorage.setItem(
+          RECENT_BOOK_KEY,
+          JSON.stringify({ bookHash: bookMd5, updatedAt: Date.now() }),
+        );
+      } catch {
+        // Stats tracking is best-effort; never interrupt reading for storage.
       }
     };
+    const pauseReading = () => {
+      rememberCurrentBook();
+      if (idleRef.current) clearTimeout(idleRef.current);
+      void persist(coreRef.current.onHide(nowSec()));
+    };
+    const resumeReading = () => {
+      if (document.visibilityState !== 'visible') return;
+      rememberCurrentBook();
+      if (!ttsPlayingRef.current) openPageAt(getBookProgress(bookKey)?.pageinfo);
+      void flushPendingWriting();
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') pauseReading();
+      else resumeReading();
+    };
+    window.addEventListener('blur', pauseReading);
+    window.addEventListener('focus', resumeReading);
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    if (document.visibilityState === 'visible' && document.hasFocus()) resumeReading();
+    return () => {
+      window.removeEventListener('blur', pauseReading);
+      window.removeEventListener('focus', resumeReading);
+      document.removeEventListener('visibilitychange', onVis);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookMd5]);
+  }, [bookMd5, bookKey, progress?.pageinfo]);
 
   // Book close (unmount).
   useEffect(() => {

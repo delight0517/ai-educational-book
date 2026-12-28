@@ -15,15 +15,18 @@ export interface ReleaseInfo {
   bodyNotes?: string;
 }
 
+type UpdateProgressState = {
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent: number;
+  stage: string;
+};
+
 const RELEASES_API = 'https://api.github.com/repos/delight0517/ai-educational-book/releases';
 const CHECK_INTERVAL_MS = 60 * 60 * 1000;
-export const AUTO_UPDATE_STORAGE_KEY = 'aieb-auto-update-enabled-v1';
+const AUTO_UPDATE_STORAGE_KEY = 'aieb-auto-update-enabled-v1';
 const DISMISSED_VERSION_STORAGE_KEY = 'aieb-dismissed-update-version-v1';
 const AUTO_ATTEMPTED_VERSION_STORAGE_KEY = 'aieb-auto-attempted-version-v1';
-
-const AUTO_UPDATE_EVENT = 'aieb-auto-update-preference-changed';
-const AUTO_RETRY_MS = 60 * 60 * 1000;
-const canAutoRestart = () => !/^\/writer(?:\/|$)/.test(window.location.pathname);
 
 const isWindowsTauriApp = () => isTauriAppPlatform() && getOSPlatform() === 'windows';
 
@@ -65,61 +68,6 @@ const removeStorageItem = (key: string): void => {
   }
 };
 
-const listenToAutoUpdatePreference = (update: () => void) => {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === AUTO_UPDATE_STORAGE_KEY || event.key === null) update();
-  };
-  window.addEventListener('storage', onStorage);
-  window.addEventListener(AUTO_UPDATE_EVENT, update);
-  return () => {
-    window.removeEventListener('storage', onStorage);
-    window.removeEventListener(AUTO_UPDATE_EVENT, update);
-  };
-};
-
-const storeAutoUpdatePreference = (enabled: boolean) => {
-  writeStorageItem(AUTO_UPDATE_STORAGE_KEY, String(enabled));
-  window.dispatchEvent(new Event(AUTO_UPDATE_EVENT));
-};
-
-export function AutoUpdatePreference() {
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    const sync = () => setEnabled(readStorageItem(AUTO_UPDATE_STORAGE_KEY) === 'true');
-    sync();
-    return listenToAutoUpdatePreference(sync);
-  }, []);
-  return (
-    <label className='flex items-center gap-2 text-xs'>
-      <input
-        type='checkbox'
-        checked={enabled}
-        onChange={(event) => storeAutoUpdatePreference(event.target.checked)}
-      />
-      자동 업데이트 사용
-    </label>
-  );
-}
-
-const rememberAutomaticAttempt = (version: string) =>
-  writeStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY, JSON.stringify({ version, at: Date.now() }));
-
-const recentlyAttempted = (version: string) => {
-  try {
-    const attempt = JSON.parse(readStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY) ?? 'null');
-    return attempt?.version === version && Date.now() - attempt.at < AUTO_RETRY_MS;
-  } catch {
-    return false;
-  }
-};
-
-function reportReleaseCheckFailure(code: string, httpStatus?: number) {
-  if (!isWindowsTauriApp()) return;
-  void import('@tauri-apps/api/core')
-    .then(({ invoke }) => invoke('aieb_report_update_check_failure', { code, httpStatus }))
-    .catch(() => undefined);
-}
-
 export default function UpdateFloatingBadge() {
   const [updateInfo, setUpdateInfo] = useState<ReleaseInfo | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -127,18 +75,15 @@ export default function UpdateFloatingBadge() {
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [isExpanded, setIsExpanded] = useState(true);
   const [isInstalling, setIsInstalling] = useState(false);
+  const [isRestartPending, setIsRestartPending] = useState(false);
+  const [hasInstallError, setHasInstallError] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<UpdateProgressState | null>(null);
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState<boolean>(
     () => readStorageItem(AUTO_UPDATE_STORAGE_KEY) === 'true',
   );
-  useEffect(
-    () => listenToAutoUpdatePreference(() => {
-      setAutoUpdateEnabled(readStorageItem(AUTO_UPDATE_STORAGE_KEY) === 'true');
-    }),
-    [],
-  );
-  const installInFlight = useRef(false);
   const autoTriggeredVersionRef = useRef<string | null>(null);
   const manualUpdateInFlightRef = useRef(false);
+  const cancelledUpdateRef = useRef(false);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -194,13 +139,23 @@ export default function UpdateFloatingBadge() {
         onStatus?: (status: string, version?: string) => void;
       },
     ) => {
-      if (installInFlight.current) return;
+      if (isInstalling) return;
       if (!isWindowsTauriApp()) {
         if (!isTauriAppPlatform() && !options?.silent) window.location.reload();
         return;
       }
       if (!info.downloadUrl) return;
-      installInFlight.current = true;
+      if (typeof document !== 'undefined' && document.body?.dataset?.['aiebUpdateBlocked'] === 'true') {
+        clearFadeTimers();
+        setIsFadingOut(false);
+        setIsDismissed(false);
+        setStatusMessage('저장·업로드·인증 또는 채팅 진행 중에는 업데이트를 시작할 수 없습니다.');
+        return;
+      }
+      cancelledUpdateRef.current = false;
+      setHasInstallError(false);
+      setIsRestartPending(false);
+      setDownloadProgress(null);
       setIsInstalling(true);
       if (!options?.preserveStatus && !options?.silent) {
         setStatusMessage(`v${info.version} 업데이트를 앱 내부에서 다운로드·설치 중입니다...`);
@@ -212,21 +167,27 @@ export default function UpdateFloatingBadge() {
           version: info.version,
           tagName: info.tagName,
         });
+        if (cancelledUpdateRef.current) return;
+        setIsRestartPending(true);
+        setDownloadProgress(null);
+        setIsInstalling(false);
         if (!options?.preserveStatus && !options?.silent) {
-          setStatusMessage(resultMsg || '업데이트 설치 후 앱을 재시작합니다...');
+          setStatusMessage(resultMsg || '업데이트 설치가 완료되었습니다. 재시작하거나 나중에 재시작할 수 있습니다.');
         }
       } catch (error) {
+        if (cancelledUpdateRef.current) return;
+        setHasInstallError(true);
+        setDownloadProgress(null);
         options?.onStatus?.('error');
         const msg = error instanceof Error ? error.message : String(error);
-        installInFlight.current = false;
-        autoTriggeredVersionRef.current = null;
         if (options?.silent) {
           console.warn('[UpdateFloatingBadge] Silent background auto-update failed:', msg);
           // Keep automatic updates retryable. A failed attempt must not be
           // remembered as a completed attempt for this release.
-          if (recentlyAttempted(info.version)) {
+          if (readStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY) === info.version) {
             removeStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY);
           }
+          autoTriggeredVersionRef.current = null;
           setIsDismissed(false);
           setStatusMessage(`자동 업데이트 실패: ${msg} 다음 업데이트 확인 때 다시 시도합니다.`);
         } else {
@@ -238,22 +199,61 @@ export default function UpdateFloatingBadge() {
         setIsInstalling(false);
       }
     },
-    [clearFadeTimers],
+    [clearFadeTimers, isInstalling],
   );
+
+  const handleCancelUpdate = useCallback(() => {
+    cancelledUpdateRef.current = true;
+    setIsInstalling(false);
+    setIsRestartPending(false);
+    setDownloadProgress(null);
+    clearFadeTimers();
+    setIsFadingOut(false);
+    setStatusMessage('업데이트가 취소되었습니다. 현재 버전을 계속 사용할 수 있습니다.');
+    if (isWindowsTauriApp()) {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('aieb_cancel_release_update'))
+        .catch(() => {});
+    }
+  }, [clearFadeTimers]);
+
+  const handleRestartLater = useCallback(() => {
+    clearFadeTimers();
+    setIsRestartPending(false);
+    setIsFadingOut(false);
+    setStatusMessage('나중에 재시작을 선택했습니다. 현재 작업은 유지됩니다.');
+    if (updateInfo?.version) {
+      dismissBadge(updateInfo.version);
+    } else {
+      setIsDismissed(true);
+    }
+  }, [clearFadeTimers, dismissBadge, updateInfo?.version]);
+
+  const handleRollback = useCallback(async () => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const rollbackMsg = await invoke<string>('aieb_rollback_release_update');
+      setHasInstallError(false);
+      setIsRestartPending(false);
+      setStatusMessage(rollbackMsg || '이전 안정 버전으로 복구되었습니다.');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setStatusMessage(`복구 안내: 설치 폴더의 recovery/install-rollback 백업에서 이전 버전을 복원할 수 있습니다. (${msg})`);
+    }
+  }, []);
 
   const toggleAutoUpdate = (next: boolean) => {
     setAutoUpdateEnabled(next);
-    storeAutoUpdatePreference(next);
+    writeStorageItem(AUTO_UPDATE_STORAGE_KEY, next ? 'true' : 'false');
 
     if (next) {
       if (
-        canAutoRestart() &&
         updateInfo?.downloadUrl &&
         isWindowsTauriApp() &&
         autoTriggeredVersionRef.current !== updateInfo.version
       ) {
         autoTriggeredVersionRef.current = updateInfo.version;
-        rememberAutomaticAttempt(updateInfo.version);
+        writeStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY, updateInfo.version);
         setStatusMessage(
           `✅ 자동 업데이트가 설정되었습니다. 앞으로 새 버전이 나오면 창을 띄우지 않고 자동으로 업데이트합니다. 지금 v${updateInfo.version} 업데이트를 시작합니다...`,
         );
@@ -278,28 +278,17 @@ export default function UpdateFloatingBadge() {
         const response = await fetch(RELEASES_API, {
           headers: { Accept: 'application/vnd.github+json' },
         });
-        if (!response.ok) {
-          reportReleaseCheckFailure('http-error', response.status);
-          return undefined;
-        }
+        if (!response.ok) return undefined;
 
         const releases = (await response.json()) as GitHubRelease[];
         const currentVersion = semver.valid(getAppVersion());
         if (!Array.isArray(releases) || !currentVersion) return undefined;
 
-        const isNativeApp = isWindowsTauriApp();
-        const latest = releases
-          .filter((release) => {
-            if (release.draft || release.prerelease || !release.tag_name?.startsWith('unified-')) return false;
-            const version = semver.valid(release.tag_name.slice('unified-'.length));
-            if (!version || semver.prerelease(version) || !semver.gt(version, currentVersion)) return false;
-            if (!isNativeApp) return true;
-            const assets = Array.isArray(release.assets) ? release.assets : [];
-            const hasSetup = assets.some((asset) =>
-              asset.name?.toLowerCase() === 'ai-educational-book-setup.exe' && asset.browser_download_url);
-            return hasSetup && assets.some((asset) => asset.name?.toLowerCase() === 'sha256sums.txt');
-          })
-          .sort((a, b) => semver.rcompare(a.tag_name!.slice(8), b.tag_name!.slice(8)))[0];
+        const latest = releases.find((release) => {
+          if (release.draft || release.prerelease || !release.tag_name) return false;
+          const version = semver.valid(release.tag_name.replace(/^(unified-|v)/, ''));
+          return Boolean(version && semver.gt(version, currentVersion));
+        });
 
         if (!latest?.tag_name) {
           setUpdateInfo(null);
@@ -316,6 +305,7 @@ export default function UpdateFloatingBadge() {
         const hasChecksumManifest = assets.some(
           (asset) => String(asset.name || '').toLowerCase() === 'sha256sums.txt',
         );
+        const isNativeApp = isWindowsTauriApp();
         if (isTauriAppPlatform() && !isNativeApp) {
           setUpdateInfo(null);
           return null;
@@ -337,9 +327,9 @@ export default function UpdateFloatingBadge() {
         };
         setUpdateInfo(nextInfo);
 
-        if (!manual && autoUpdateEnabled && isWindowsTauriApp() && canAutoRestart()) {
+        if (!manual && autoUpdateEnabled && isWindowsTauriApp()) {
           setIsDismissed(true);
-          const alreadyAttempted = recentlyAttempted(version);
+          const alreadyAttempted = readStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY) === version;
           if (
             nextInfo.downloadUrl &&
             isTauriAppPlatform() &&
@@ -347,7 +337,7 @@ export default function UpdateFloatingBadge() {
             !alreadyAttempted
           ) {
             autoTriggeredVersionRef.current = version;
-            rememberAutomaticAttempt(version);
+            writeStorageItem(AUTO_ATTEMPTED_VERSION_STORAGE_KEY, version);
             void installInAppUpdate(nextInfo, { silent: true });
           }
         } else if (manual) {
@@ -358,7 +348,6 @@ export default function UpdateFloatingBadge() {
         }
         return nextInfo;
       } catch (error) {
-        reportReleaseCheckFailure(error instanceof SyntaxError ? 'invalid-manifest' : 'network-error');
         console.warn('[UpdateFloatingBadge] Check update failed:', error);
         return undefined;
       }
@@ -395,6 +384,33 @@ export default function UpdateFloatingBadge() {
   }, [checkForUpdates, installInAppUpdate]);
 
   useEffect(() => {
+    if (!isWindowsTauriApp()) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<UpdateProgressState>('aieb-update-progress', (event) => {
+          if (!active || cancelledUpdateRef.current) return;
+          setDownloadProgress(event.payload);
+        }),
+      )
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // ignore listener registration failure outside Tauri runtime
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const timer = setTimeout(() => void checkForUpdates(), 3000);
     const interval = setInterval(() => void checkForUpdates(), CHECK_INTERVAL_MS);
     return () => {
@@ -409,8 +425,8 @@ export default function UpdateFloatingBadge() {
     <div
       role='region'
       aria-label='소프트웨어 업데이트 알림'
-      className={`fixed top-14 right-4 z-[999] max-w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-sky-400/30 bg-[#081826]/95 text-sky-100 shadow-xl backdrop-blur-md transition-all duration-500 ease-out ${
-        isFadingOut ? 'opacity-0 -translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
+      className={`fixed bottom-4 right-4 z-[999] max-w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-sky-400/30 bg-[#081826]/95 text-sky-100 shadow-xl backdrop-blur-md transition-all duration-500 ease-out ${
+        isFadingOut ? 'opacity-0 translate-y-1 pointer-events-none' : 'opacity-100 translate-y-0'
       }`}
     >
       {!isExpanded ? (
@@ -455,6 +471,42 @@ export default function UpdateFloatingBadge() {
                   {statusMessage}
                 </p>
               )}
+              {isInstalling && downloadProgress && (
+                <div className='mt-2'>
+                  <div className='flex items-center justify-between text-[11px] text-sky-200/90'>
+                    <span>
+                      {downloadProgress.stage === 'verifying'
+                        ? '체크섬 검증 중...'
+                        : downloadProgress.stage === 'checksum'
+                          ? '릴리스 체크섬 확인 중...'
+                          : '다운로드 중...'}
+                    </span>
+                    <span>
+                      {downloadProgress.percent}%
+                      {downloadProgress.totalBytes
+                        ? ` (${(downloadProgress.downloadedBytes / (1024 * 1024)).toFixed(1)} / ${(downloadProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB)`
+                        : downloadProgress.downloadedBytes > 0
+                          ? ` (${(downloadProgress.downloadedBytes / (1024 * 1024)).toFixed(1)} MB)`
+                          : ''}
+                    </span>
+                  </div>
+                  <div
+                    role='progressbar'
+                    aria-label='업데이트 다운로드 진행률'
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={downloadProgress.percent}
+                    className='mt-1 h-1.5 w-full overflow-hidden rounded-full bg-sky-950/80'
+                  >
+                    <div
+                      className='h-full rounded-full bg-emerald-400 transition-all duration-150'
+                      style={{
+                        width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div className='flex items-center gap-1'>
               <button
@@ -491,14 +543,43 @@ export default function UpdateFloatingBadge() {
           <div className='mt-3 flex flex-wrap items-center gap-2'>
             {isWindowsTauriApp() ? (
               updateInfo.downloadUrl && (
-                <button
-                  type='button'
-                  disabled={isInstalling}
-                  onClick={() => void installInAppUpdate(updateInfo)}
-                  className='rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60'
-                >
-                  {isInstalling ? '업데이트 설치 중...' : '⚡ 앱 내부에서 업데이트'}
-                </button>
+                <>
+                  <button
+                    type='button'
+                    disabled={isInstalling}
+                    onClick={() => void installInAppUpdate(updateInfo)}
+                    className='rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60'
+                  >
+                    {isInstalling ? '업데이트 설치 중...' : '⚡ 앱 내부에서 업데이트'}
+                  </button>
+                  {isInstalling && (
+                    <button
+                      type='button'
+                      onClick={handleCancelUpdate}
+                      className='rounded-lg border border-sky-400/40 px-2.5 py-1.5 text-xs font-medium text-sky-100 hover:bg-sky-900/60'
+                    >
+                      취소
+                    </button>
+                  )}
+                  {isRestartPending && !isInstalling && (
+                    <button
+                      type='button'
+                      onClick={handleRestartLater}
+                      className='rounded-lg border border-emerald-400/40 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-900/40'
+                    >
+                      나중에 재시작
+                    </button>
+                  )}
+                  {hasInstallError && !isInstalling && (
+                    <button
+                      type='button'
+                      onClick={() => void handleRollback()}
+                      className='rounded-lg border border-amber-400/40 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-900/40'
+                    >
+                      이전 버전으로 복구
+                    </button>
+                  )}
+                </>
               )
             ) : (
               <button

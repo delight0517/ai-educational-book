@@ -1,5 +1,7 @@
 'use client';
 
+import ViaPresetManager from './ViaPresetManager';
+
 import { useState, useEffect, useMemo } from 'react';
 import {
   checkPloverRunning,
@@ -307,6 +309,8 @@ export default function StenoPanel({
           </button>
         </div>
       </div>
+
+      <ViaPresetManager />
 
       {/* PANEL MODE SWITCHER */}
       <div className='grid grid-cols-3 gap-1 rounded-xl border border-base-300/40 bg-base-200/40 p-1'>

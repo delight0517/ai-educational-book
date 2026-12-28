@@ -2517,6 +2517,30 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the aieb_install_release_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-aieb-install-release-update",
+          "markdownDescription": "Enables the aieb_install_release_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the aieb_report_update_check_failure command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-aieb-report-update-check-failure",
+          "markdownDescription": "Enables the aieb_report_update_check_failure command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the aieb_set_update_diagnostics_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-aieb-set-update-diagnostics-enabled",
+          "markdownDescription": "Enables the aieb_set_update_diagnostics_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the aieb_update_diagnostics_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-aieb-update-diagnostics-enabled",
+          "markdownDescription": "Enables the aieb_update_diagnostics_enabled command without any pre-configured scope."
+        },
+        {
           "description": "Enables the allow_paths_in_scopes command without any pre-configured scope.",
           "type": "string",
           "const": "allow-allow-paths-in-scopes",
@@ -2577,6 +2601,12 @@
           "markdownDescription": "Enables the fetch_web_browser_resource command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_3f_browser_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-3f-browser-status",
+          "markdownDescription": "Enables the get_3f_browser_status command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_comic_page_sizes command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-comic-page-sizes",
@@ -2613,10 +2643,28 @@
           "markdownDescription": "Enables the get_media_proxy_base command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_only_chat_endpoint command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-only-chat-endpoint",
+          "markdownDescription": "Enables the get_only_chat_endpoint command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_plover_config_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-plover-config-info",
+          "markdownDescription": "Enables the get_plover_config_info command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_webview_version command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-webview-version",
           "markdownDescription": "Enables the get_webview_version command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_windows_desktop_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-windows-desktop-settings",
+          "markdownDescription": "Enables the get_windows_desktop_settings command without any pre-configured scope."
         },
         {
           "description": "Enables the install_nightly_update command without any pre-configured scope.",
@@ -2625,10 +2673,22 @@
           "markdownDescription": "Enables the install_nightly_update command without any pre-configured scope."
         },
         {
+          "description": "Enables the is_plover_running command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-is-plover-running",
+          "markdownDescription": "Enables the is_plover_running command without any pre-configured scope."
+        },
+        {
           "description": "Enables the is_updater_disabled command without any pre-configured scope.",
           "type": "string",
           "const": "allow-is-updater-disabled",
           "markdownDescription": "Enables the is_updater_disabled command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the launch_plover command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-launch-plover",
+          "markdownDescription": "Enables the launch_plover command without any pre-configured scope."
         },
         {
           "description": "Enables the localsend_announce command without any pre-configured scope.",
@@ -2697,6 +2757,18 @@
           "markdownDescription": "Enables the localsend_stop command without any pre-configured scope."
         },
         {
+          "description": "Enables the lookup_steno_chords command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-lookup-steno-chords",
+          "markdownDescription": "Enables the lookup_steno_chords command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_url_in_3f command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-url-in-3f",
+          "markdownDescription": "Enables the open_url_in_3f command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_web_browser command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-web-browser",
@@ -2731,6 +2803,12 @@
           "type": "string",
           "const": "allow-parse-pdf-metadata",
           "markdownDescription": "Enables the parse_pdf_metadata command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the publish_to_brunch_via_3f command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-publish-to-brunch-via-3f",
+          "markdownDescription": "Enables the publish_to_brunch_via_3f command without any pre-configured scope."
         },
         {
           "description": "Enables the read_dir command without any pre-configured scope.",
@@ -2781,6 +2859,12 @@
           "markdownDescription": "Enables the set_window_title command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_windows_desktop_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-windows-desktop-settings",
+          "markdownDescription": "Enables the set_windows_desktop_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the show_lookup_popover command without any pre-configured scope.",
           "type": "string",
           "const": "allow-show-lookup-popover",
@@ -2827,6 +2911,30 @@
           "type": "string",
           "const": "allow-write-backup-zip",
           "markdownDescription": "Enables the write_backup_zip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the aieb_install_release_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-aieb-install-release-update",
+          "markdownDescription": "Denies the aieb_install_release_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the aieb_report_update_check_failure command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-aieb-report-update-check-failure",
+          "markdownDescription": "Denies the aieb_report_update_check_failure command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the aieb_set_update_diagnostics_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-aieb-set-update-diagnostics-enabled",
+          "markdownDescription": "Denies the aieb_set_update_diagnostics_enabled command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the aieb_update_diagnostics_enabled command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-aieb-update-diagnostics-enabled",
+          "markdownDescription": "Denies the aieb_update_diagnostics_enabled command without any pre-configured scope."
         },
         {
           "description": "Denies the allow_paths_in_scopes command without any pre-configured scope.",
@@ -2889,6 +2997,12 @@
           "markdownDescription": "Denies the fetch_web_browser_resource command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_3f_browser_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-3f-browser-status",
+          "markdownDescription": "Denies the get_3f_browser_status command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_comic_page_sizes command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-comic-page-sizes",
@@ -2925,10 +3039,28 @@
           "markdownDescription": "Denies the get_media_proxy_base command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_only_chat_endpoint command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-only-chat-endpoint",
+          "markdownDescription": "Denies the get_only_chat_endpoint command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_plover_config_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-plover-config-info",
+          "markdownDescription": "Denies the get_plover_config_info command without any pre-configured scope."
+        },
+        {
           "description": "Denies the get_webview_version command without any pre-configured scope.",
           "type": "string",
           "const": "deny-get-webview-version",
           "markdownDescription": "Denies the get_webview_version command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_windows_desktop_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-windows-desktop-settings",
+          "markdownDescription": "Denies the get_windows_desktop_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the install_nightly_update command without any pre-configured scope.",
@@ -2937,10 +3069,22 @@
           "markdownDescription": "Denies the install_nightly_update command without any pre-configured scope."
         },
         {
+          "description": "Denies the is_plover_running command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-is-plover-running",
+          "markdownDescription": "Denies the is_plover_running command without any pre-configured scope."
+        },
+        {
           "description": "Denies the is_updater_disabled command without any pre-configured scope.",
           "type": "string",
           "const": "deny-is-updater-disabled",
           "markdownDescription": "Denies the is_updater_disabled command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the launch_plover command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-launch-plover",
+          "markdownDescription": "Denies the launch_plover command without any pre-configured scope."
         },
         {
           "description": "Denies the localsend_announce command without any pre-configured scope.",
@@ -3009,6 +3153,18 @@
           "markdownDescription": "Denies the localsend_stop command without any pre-configured scope."
         },
         {
+          "description": "Denies the lookup_steno_chords command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-lookup-steno-chords",
+          "markdownDescription": "Denies the lookup_steno_chords command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_url_in_3f command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-url-in-3f",
+          "markdownDescription": "Denies the open_url_in_3f command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_web_browser command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-web-browser",
@@ -3043,6 +3199,12 @@
           "type": "string",
           "const": "deny-parse-pdf-metadata",
           "markdownDescription": "Denies the parse_pdf_metadata command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the publish_to_brunch_via_3f command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-publish-to-brunch-via-3f",
+          "markdownDescription": "Denies the publish_to_brunch_via_3f command without any pre-configured scope."
         },
         {
           "description": "Denies the read_dir command without any pre-configured scope.",
@@ -3091,6 +3253,12 @@
           "type": "string",
           "const": "deny-set-window-title",
           "markdownDescription": "Denies the set_window_title command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_windows_desktop_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-windows-desktop-settings",
+          "markdownDescription": "Denies the set_windows_desktop_settings command without any pre-configured scope."
         },
         {
           "description": "Denies the show_lookup_popover command without any pre-configured scope.",

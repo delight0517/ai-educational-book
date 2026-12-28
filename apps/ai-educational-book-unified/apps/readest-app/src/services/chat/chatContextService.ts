@@ -210,13 +210,26 @@ export async function extractTextFromPdfFile(
     throw new Error('PDF 파일(.pdf)만 첨부할 수 있습니다.');
   }
 
+  if (!(globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker) {
+    try {
+      // @ts-expect-error pdfjs worker bundle has no .d.ts declaration
+      (globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker = await import('@pdfjs/pdf.worker.min.mjs');
+    } catch {
+      // Fall back to workerSrc if bundled worker import is unavailable
+    }
+  }
   await import('@pdfjs/pdf.min.mjs');
   const pdfjsLib = (globalThis as unknown as { pdfjsLib?: PdfJsLike }).pdfjsLib;
   if (!pdfjsLib?.getDocument) {
     throw new Error('PDF 파서(pdfjsLib)를 초기화하지 못했습니다.');
   }
 
-  if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc && typeof location !== 'undefined') {
+  if (
+    pdfjsLib.GlobalWorkerOptions &&
+    !pdfjsLib.GlobalWorkerOptions.workerSrc &&
+    !(globalThis as unknown as { pdfjsWorker?: unknown }).pdfjsWorker &&
+    typeof location !== 'undefined'
+  ) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('/vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
   }
 

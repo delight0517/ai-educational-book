@@ -410,6 +410,20 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e) => _onlyChat.Dispose();
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
+        if (e.Key == Key.N && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (!_session.HasUnsavedChanges || MessageBox.Show(this, "현재 노트를 비우고 새 노트를 만드시겠습니까?", "새 노트 (Ctrl+N)", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            {
+                _path = null;
+                _session.LoadRtf(CreateStarterRtf());
+                RefreshEditor();
+                RefreshContents();
+                SetMode(false);
+                StatusText.Text = "새 노트를 만들었습니다 (Ctrl+N)";
+            }
+            e.Handled = true;
+            return;
+        }
         if (ReaderView.Visibility == Visibility.Visible && (e.Key == Key.Right || e.Key == Key.PageDown)) { ShowPage(_page + 1); e.Handled = true; }
         if (ReaderView.Visibility == Visibility.Visible && (e.Key == Key.Left || e.Key == Key.PageUp)) { ShowPage(_page - 1); e.Handled = true; }
         base.OnPreviewKeyDown(e);

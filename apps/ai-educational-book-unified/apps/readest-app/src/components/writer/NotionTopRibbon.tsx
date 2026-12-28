@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type FormatType, HIGHLIGHT_COLORS } from './NotionFloatingToolbar';
-import { AiSparkleIcon } from '@/components/icons/CustomWriterIcons';
 import {
   DEFAULT_AUTO_SCROLL_CONFIG,
   loadAutoScrollConfig,
@@ -15,7 +14,6 @@ import { stabilizeCompactWriterHeader } from '@/lib/writerHeaderStabilizer';
 
 interface NotionTopRibbonProps {
   onApplyFormat: (format: FormatType) => void;
-  onAiFeedback: () => void;
   hasSelection: boolean;
   onOpenHandDrawing?: () => void;
   onOpenNightStar?: () => void;
@@ -33,7 +31,6 @@ type RibbonGroup = 'format' | 'creative' | 'growth' | 'autoscroll' | null;
 
 export default function NotionTopRibbon({
   onApplyFormat,
-  onAiFeedback,
   hasSelection,
   onOpenHandDrawing,
   onOpenNightStar,
@@ -220,9 +217,28 @@ export default function NotionTopRibbon({
             <button type="button" className="btn btn-xs btn-ghost px-2 font-mono" onClick={() => onApplyFormat('code')}>&lt;/&gt;</button>
             <button type="button" className="btn btn-xs btn-ghost px-2" onClick={() => onApplyFormat('bullet')}>• 목록</button>
             <button type="button" className="btn btn-xs btn-ghost px-2" onClick={() => onApplyFormat('number')}>1. 번호</button>
+            <div className="h-4 w-px bg-base-300 mx-0.5" />
+            <button type="button" className="btn btn-xs btn-ghost px-2" onClick={() => onApplyFormat('align-left')} title="왼쪽 정렬" aria-label="왼쪽 정렬">≡←</button>
+            <button type="button" className="btn btn-xs btn-ghost px-2" onClick={() => onApplyFormat('align-center')} title="가운데 정렬" aria-label="가운데 정렬">≡</button>
+            <button type="button" className="btn btn-xs btn-ghost px-2" onClick={() => onApplyFormat('align-right')} title="오른쪽 정렬" aria-label="오른쪽 정렬">→≡</button>
           </div>
         )}
       </div>
+
+      {/* Always-visible night-sky focus writing entry (no dropdown needed) */}
+      {onOpenNightStar && (
+        <button
+          type="button"
+          className="btn btn-xs gap-1 px-2.5 bg-zinc-900 text-amber-200 hover:bg-black border border-amber-400/40 font-bold"
+          onClick={() => {
+            setOpenGroup(null);
+            onOpenNightStar();
+          }}
+          title="밤하늘 별빛 집중 글쓰기 모드 (검은 화면 · 등불 집중)"
+        >
+          🌙 밤하늘 글쓰기
+        </button>
+      )}
 
       {/* Category 2: Creative & Focus Modes (Collapsible) */}
       {(onOpenHandDrawing || onOpenNightStar) && (
@@ -236,9 +252,9 @@ export default function NotionTopRibbon({
             }`}
             aria-expanded={openGroup === 'creative'}
             onClick={() => toggleGroup('creative')}
-            title="손그림 · 별빛모드"
+            title="손그림 · 밤하늘 글쓰기"
           >
-            <span>✦ 창작·몰입</span>
+            <span>🎨 그림·집중모드</span>
             <span className="text-[9px] opacity-70">{openGroup === 'creative' ? '▲' : '▼'}</span>
           </button>
 
@@ -256,7 +272,7 @@ export default function NotionTopRibbon({
                     onOpenNightStar();
                   }}
                 >
-                  ✦ 별빛모드 (집중 등불)
+                  🌙 밤하늘 글쓰기 (별빛 집중 등불)
                 </button>
               )}
               {onOpenHandDrawing && (
@@ -507,15 +523,7 @@ export default function NotionTopRibbon({
           </div>
         )}
 
-        <button
-          type="button"
-          className="btn btn-xs bg-sky-500 hover:bg-sky-600 text-white border-none gap-1 px-3 shadow-sm font-bold"
-          onClick={onAiFeedback}
-          title="AI로 현재 원고/선택 영역 다듬기"
-        >
-          <AiSparkleIcon className="w-3.5 h-3.5 text-white" />
-          <span>AI 첨삭</span>
-        </button>
+        
       </div>
     </div>
   );

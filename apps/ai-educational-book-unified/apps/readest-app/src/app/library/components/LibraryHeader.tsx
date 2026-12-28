@@ -1,8 +1,9 @@
 import clsx from 'clsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { FaChevronDown, FaSearch } from 'react-icons/fa';
 import { MdClose, MdHistory, MdManageSearch } from 'react-icons/md';
-import { PiPlus } from 'react-icons/pi';
+import { PiNotePencil, PiPlus } from 'react-icons/pi';
 import { PiSelectionAll, PiSelectionAllFill } from 'react-icons/pi';
 import { PiDotsThreeCircle } from 'react-icons/pi';
 import { MdOutlineMenu } from 'react-icons/md';
@@ -77,6 +78,7 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
   onSearchTargetChange,
 }) => {
   const _ = useTranslation();
+  const router = useRouter();
   const { appService } = useEnv();
   const { systemUIVisible, statusBarHeight } = useThemeStore();
   const { currentBookshelf } = useLibraryStore();
@@ -416,6 +418,16 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
           </div>
         ) : (
           <div className='flex h-full items-center gap-x-2 sm:gap-x-4'>
+            <button
+              type='button'
+              onClick={() => router.push('/writer')}
+              aria-label='쓰고 있는 노트로 돌아가기'
+              title='쓰고 있는 노트로 돌아가기'
+              className='exclude-title-bar-mousedown btn btn-ghost h-8 min-h-8 gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap'
+            >
+              <PiNotePencil role='none' size={iconSize18} />
+              <span className='hidden sm:inline'>내 노트</span>
+            </button>
             <Dropdown
               label={_('View Menu')}
               className='exclude-title-bar-mousedown dropdown-bottom dropdown-end'

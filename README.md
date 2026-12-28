@@ -8,7 +8,7 @@ The root `AiEducationalBook.csproj` is a separate legacy WPF document round-trip
 
 - Unified app source version observed in `apps/ai-educational-book-unified/apps/readest-app/package.json`: `0.2.7` (the latest public ZIP remains `unified-0.2.6`).
 - Installed executable readback on 2026-12-03 at `%LOCALAPPDATA%\\AI Educational Book\\AiEducationalBook.exe`: `0.2.5`, Windows x64, 94,111,744 bytes, SHA-256 `902105b7bf5a0f128f51c78d229d52ce6bfb1528f04674b74a29bcd23debd8f8`. The current source is `0.2.7`; this file readback does not prove the current source is installed or running.
-- Latest public GitHub release checked on 2026-12-03: `unified-0.2.6`. The local source and installed app are not assumed to match that release.
+- The latest public binary release is listed on GitHub Releases. Local source, release assets, and the installed app are tracked as separate versions.
 
 The public 0.2.6 ZIP SHA-256 matched GitHub's asset digest, but its README describes the legacy WPF starter and its only license file is the root MIT license. Static inspection of the executable found Tauri/Wry markers; the archive was not executed. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the exact archive inventory and remaining license/SBOM gaps.
 
@@ -19,6 +19,8 @@ The unified app source includes the reader/library, Writer, AIEB growth and skil
 External account services remain owner-controlled. Bluecloud belongs to Focus Fense; Selah and Notion integrations retain their current account and data boundaries; no service or device result should be inferred from local tests.
 
 ## Windows build and installation
+
+For everyday installation, download the [Windows installer (.exe)](https://github.com/delight0517/ai-educational-book/releases/latest/download/AI-Educational-Book-Setup.exe). It is one runnable installer; you do not need to download a ZIP, extract a folder, or open a PowerShell script. Run the downloaded file and choose **Install**. After installation, choose **Open app** to launch the native Windows app. The browser only downloads the installer; it does not run AIEB inside Chrome.
 
 Use the canonical Tauri pipeline from the app workspace on Windows:
 
@@ -52,8 +54,9 @@ Do not describe the entire repository or unified application as MIT-only. The re
 
 ## Public source and downloads
 
+- [Windows installer (.exe)](https://github.com/delight0517/ai-educational-book/releases/latest/download/AI-Educational-Book-Setup.exe)
 - [GitHub source](https://github.com/delight0517/ai-educational-book)
 - [GitHub releases](https://github.com/delight0517/ai-educational-book/releases)
 - [Download page source](distribution/index.html)
 
-No release was published or installed during this audit.
+Source and installer candidates are not proof of publication or installation; check GitHub Releases and the local install receipt separately.

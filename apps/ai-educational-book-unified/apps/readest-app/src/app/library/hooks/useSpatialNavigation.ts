@@ -66,7 +66,7 @@ export function useSpatialNavigation(containerRef: React.RefObject<HTMLElement |
             );
       if (next >= 0) {
         items[next]!.focus({ preventScroll: true });
-        items[next]!.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        items[next]!.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
         e.preventDefault();
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         // Ask the one vertical scroller to mount the next virtual row, then
@@ -75,8 +75,15 @@ export function useSpatialNavigation(containerRef: React.RefObject<HTMLElement |
         if (!scroller) return;
         const origin = active.getBoundingClientRect();
         const before = scroller.scrollTop;
-        scroller.scrollTop += (e.key === 'ArrowDown' ? 1 : -1) * Math.max(120, origin.height);
-        const moved = scroller.scrollTop - before;
+        const delta = (e.key === 'ArrowDown' ? 1 : -1) * Math.max(120, origin.height);
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const targetTop = Math.max(0, Math.min(maxTop, before + delta));
+        const moved = targetTop - before;
+        if (typeof scroller.scrollTo === 'function') {
+          scroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+        } else {
+          scroller.scrollTop = targetTop;
+        }
         frame = requestAnimationFrame(() => {
           const mounted = getItems(container);
           const positions = [

@@ -1,0 +1,17 @@
+# AIEB Plover VIA presets — 2026-12-10
+
+- BBS task: bb-1a72d425-a41b-403d-b776-5b72137e1d81
+- Owner: current Codex session 01a25f51-8ae6-7d63-9210-94463a151baa
+- Project: AI Educational Book / Readest desktop app (tool)
+- Canonical root: C:\\Users\\delig\\Desktop\\app dev\\ai-educational-book
+- Canonical source: apps/ai-educational-book-unified/apps/readest-app; baseline HEAD cf6fdd9f7aefc1ba0826cc4c2f7c3b8aa34042f8
+- Baseline porcelain inventory: 297 lines captured at C:\\Users\\delig\\Documents\\Codex\\2026-12-10\\1-via-icloud-2-plover-steno\\work\\aieb-plover-via-baseline-20261210.txt (SHA-256 EFCB2ADFAA9E0EF545861D71AA7D42CC10EF2D1507F3F916145A5427930DD3CE)
+- Objective: Add user-selected VIA preset-folder linking, import and named save for valid VIA keymap backups, preset listing, and a clear handoff to the VIA web app for manual restore to hardware. Persist folder selection across app restarts. Preserve all existing files and user presets.
+- Existing iCloud findings: keyboard setting/VIA file/GUTS_WECAT6.json is a VIA keyboard definition; keyboard setting/WECAT6/*.layout.json and keyboard setting/Nuphy_ air75/nuphy_air75_v2.layout.json are VIA keymap backup candidates.
+- Existing dirty Plover paths at baseline: src-tauri/src/lib.rs modified; plover_steno.rs, StenoPanel.tsx, ploverService.ts, sync script and sync manifest untracked. They are pre-existing and preserved; this task's scope is explicitly limited to requested Plover/VIA feature integration in these paths.
+- Exact write allowlist: this card; src-tauri/src/via_presets.rs; src-tauri/src/lib.rs; src/components/steno/StenoPanel.tsx; src/components/steno/ViaPresetManager.tsx; src/services/steno/ploverService.ts.
+- QA target: source-only checks within the canonical AIEB workspace; do not control the user's physical desktop or launch the installed app during this task.
+- Out of scope: unrelated dirty paths, app install/release, other AIEB feature work, and direct writes to the keyboard/firmware.
+- Acceptance: named VIA keymap JSON backups can be imported to a user-linked folder and listed; folder link persists across restart; invalid device-definition JSON is not accepted as a keymap backup; app gives explicit steps to open VIA and restore a selected backup to the device.
+- Checkpoint: source implementation is complete and manually reviewed; confirmed this task added only reserved VIA integration files/edits beyond the pre-existing dirty baseline. No tests/build/install/UI run. Other active chat is still installing AIEB 0.2.21; current installed binary does not include this source change. Next acceptance: after that chat releases app installation, follow project build/install gates including an isolated smoke surface; until then keep this source change uninstalled.
+- 2026-12-10 continuation: after the separate AIEB 0.2.21 rebuild/install chat completed, manually reviewed the reserved VIA UI and Rust integration. The VIA source changes are still present; no code changes were needed in this continuation. Candidate build/install is deferred: current porcelain status is 517 lines versus the recorded 297-line baseline, and the additional path ownership is not established. The required isolated installer smoke route is also not yet verified. No tests, build, install, or UI interaction performed for this VIA task. Next: reconcile the added dirty paths to their owning tasks and verify a task-owned isolated smoke route, then extend BBS paths for generated build outputs and resume the gated build/install.

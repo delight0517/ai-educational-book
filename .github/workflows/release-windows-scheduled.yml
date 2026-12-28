@@ -1,0 +1,190 @@
+name: Scheduled Windows Auto-Release (Zero-Token)
+
+on:
+  schedule:
+    # Run automatically every Monday & Thursday at 03:00 UTC (12:00 KST)
+    - cron: '0 3 * * 1,4'
+  push:
+    tags:
+      - 'unified-*'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Publish even if no new commits since last release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  check-changes:
+    name: Check if release is needed
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine release necessity and version
+        id: check
+        shell: pwsh
+        run: |
+          $pkgPath = 'apps/ai-educational-book-unified/apps/readest-app/package.json'
+          $pkg = Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json
+          $baseVersion = [string]$pkg.version
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            $ver = $tag -replace '^(unified-|v)', ''
+            "should_release=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+
+          $latestTag = git describe --tags --abbrev=0 --match 'unified-*' 2>$null
+          $commitsSince = 1
+          if ($latestTag) {
+            $commitsSince = [int](git rev-list "$latestTag..HEAD" --count)
+          }
+
+          $force = '${{ github.event.inputs.force_release }}' -eq 'true'
+          if (-not $force -and $commitsSince -eq 0) {
+            Write-Host "No new commits since $latestTag. Skipping release."
+            "should_release=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            exit 0
+          }
+
+          # Deterministic patch bump if this version tag already exists
+          $parts = $baseVersion.Split('.')
+          $major = [int]$parts[0]; $minor = [int]$parts[1]; $patch = [int]$parts[2]
+          while (git tag -l "unified-$major.$minor.$patch") {
+            $patch += 1
+          }
+          $nextVer = "$major.$minor.$patch"
+          "should_release=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$nextVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=unified-$nextVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+  release-windows:
+    name: Build & Publish Windows Release (Installer + Uninstaller)
+    needs: check-changes
+    if: needs.check-changes.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/ai-educational-book-unified/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Sync release version into package.json
+        shell: pwsh
+        run: |
+          $pkgPath = 'apps/ai-educational-book-unified/apps/readest-app/package.json'
+          $pkg = Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json
+          $pkg.version = '${{ needs.check-changes.outputs.version }}'
+          $pkg | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $pkgPath -Encoding utf8
+
+      - name: Install workspace dependencies
+        working-directory: apps/ai-educational-book-unified
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare non-secret Tauri build configuration
+        shell: pwsh
+        run: |
+          $appDir = Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/apps/readest-app'
+          Copy-Item -LiteralPath (Join-Path $appDir '.env.tauri.example') -Destination (Join-Path $appDir '.env.tauri') -Force
+
+      - name: Build static frontend
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: node node_modules/dotenv-cli/cli.js -e .env.tauri -- node node_modules/next/dist/bin/next build --webpack
+
+      - name: Build embedded Tauri executable
+        working-directory: apps/ai-educational-book-unified/apps/readest-app
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target'
+          node scripts/tauri.mjs build --no-bundle --config '{"build":{"beforeBuildCommand":""}}'
+
+      - name: Prepare release artifact directory & SBOM
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path 'artifacts/release-windows-x64' | Out-Null
+
+      - name: Generate source and dependency SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: apps/ai-educational-book-unified
+          format: spdx-json
+          output-file: artifacts/release-windows-x64/SBOM.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+          dependency-snapshot: false
+
+      - name: Package Windows release (Installer + Uninstaller + Checksums)
+        shell: pwsh
+        run: |
+          $ver = '${{ needs.check-changes.outputs.version }}'
+          $candidate = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target/release/AiEducationalBook.exe'
+          $modulePath = Join-Path $env:GITHUB_WORKSPACE 'scripts/windows-release-lifecycle.psm1'
+          Import-Module -Name $modulePath -Force
+
+          $versionedZip = Join-Path $env:GITHUB_WORKSPACE "artifacts/release-windows-x64/AI-Educational-Book-unified-windows-x64-$ver.zip"
+          $installerPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts/release-windows-x64/AI-Educational-Book-Setup.exe'
+          $shaPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts/release-windows-x64/SHA256SUMS.txt'
+          $thumbnail = Join-Path $env:GITHUB_WORKSPACE 'recovery/cargo-target/release/readest_thumbnail.dll'
+
+          $packageArgs = @{
+            CandidateExe = $candidate
+            SbomPath = (Join-Path $env:GITHUB_WORKSPACE 'artifacts/release-windows-x64/SBOM.spdx.json')
+            MitLicensePath = (Join-Path $env:GITHUB_WORKSPACE 'LICENSE')
+            AgplLicensePath = (Join-Path $env:GITHUB_WORKSPACE 'apps/ai-educational-book-unified/LICENSE')
+            NoticesPath = (Join-Path $env:GITHUB_WORKSPACE 'THIRD-PARTY-NOTICES.md')
+            InstallerPath = (Join-Path $env:GITHUB_WORKSPACE 'Install-Windows.ps1')
+            UninstallerPath = (Join-Path $env:GITHUB_WORKSPACE 'Uninstall-Windows.ps1')
+            LifecycleModulePath = $modulePath
+            OutputZip = $versionedZip
+            Version = $ver
+            SourceRevision = $env:GITHUB_SHA
+          }
+          if (Test-Path -LiteralPath $thumbnail -PathType Leaf) { $packageArgs.ThumbnailDllPath = $thumbnail }
+          $pkg = New-AiebWindowsCandidatePackage @packageArgs
+
+          $installerBuilder = Join-Path $env:GITHUB_WORKSPACE 'scripts/build-windows-installer.ps1'
+          $installerOutput = & $installerBuilder -PayloadZip $versionedZip -OutputExe $installerPath -Version $ver
+          $installerInfo = $installerOutput | Where-Object { $_.InstallerSha256 } | Select-Object -Last 1
+          if (-not $installerInfo) { throw 'Single-file installer build returned no verified receipt.' }
+          $installerHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash
+          if (-not $installerHash.Equals([string]$installerInfo.InstallerSha256, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Installer output hash differs from the verified build receipt.' }
+          "$installerHash  AI-Educational-Book-Setup.exe`n$($pkg.ExecutableSha256)  AiEducationalBook.exe" |
+            Set-Content -LiteralPath $shaPath -Encoding ascii
+          Remove-Item -LiteralPath @($versionedZip, "$versionedZip.sha256") -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check-changes.outputs.tag }}
+          name: AI Educational Book ${{ needs.check-changes.outputs.version }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            artifacts/release-windows-x64/AI-Educational-Book-Setup.exe
+            artifacts/release-windows-x64/SHA256SUMS.txt

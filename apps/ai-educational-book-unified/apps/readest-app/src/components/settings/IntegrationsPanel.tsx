@@ -525,7 +525,7 @@ const IntegrationsPanel: React.FC = () => {
       </div>
     );
   if (subPage === 'data-flow')
-    return <DataFlowPage onBack={() => setSubPage(null)} onOpenSettings={setSubPage} />;
+    return <DataFlowPage onBack={() => setSubPage(null)} onOpenSettings={(id) => setSubPage(id === 'bluecloud' ? 'gdrive' : id)} />;
 
   if (subPage === 'send')
     return (

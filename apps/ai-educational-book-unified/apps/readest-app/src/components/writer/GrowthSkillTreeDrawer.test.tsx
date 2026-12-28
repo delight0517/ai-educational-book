@@ -53,6 +53,7 @@ describe('GrowthSkillTreeDrawer', () => {
     invoke.mockReset();
     invoke.mockImplementation(async (command: string) => {
       if (command === 'growth_get_state') return initialDatabase;
+      if (command === 'growth_set_manual_timer') return undefined;
       if (command === 'growth_detect_and_log_activity') {
         return {
           message: '독서 시간이 반영되었습니다.',
@@ -122,6 +123,81 @@ describe('GrowthSkillTreeDrawer', () => {
       throw new Error(`Unexpected command: ${command}`);
     });
   });
+  it('adds AIEB and Millie foreground time to the same growth skill without double-counting', async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'growth_get_state') return initialDatabase;
+      if (command === 'growth_get_activity_time') {
+        return {
+          totals: { aiebSeconds: 3600, millieSeconds: 1800 },
+          bySkill: { 'skill-reading': { aiebSeconds: 3600, millieSeconds: 1800 } },
+          lastUpdatedUnix: 1_796_000_000,
+          supported: true,
+        };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    render(
+      <GrowthSkillTreeDrawer
+        isOpen
+        onClose={vi.fn()}
+        currentText=''
+        documents={[]}
+        onJumpToDocument={vi.fn()}
+        onOpen3DForest={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('AIEB · 밀리 자동 학습시간')).toBeTruthy();
+    expect(screen.getByText('AIEB 1시간')).toBeTruthy();
+    expect(screen.getByText('밀리의 서재 30분')).toBeTruthy();
+    expect(screen.getByText('합계 1시간 30분')).toBeTruthy();
+    expect(screen.getByText('3.5h / 10000h')).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('growth_get_activity_time');
+  });
+
+  it('keeps foreground tracking active during the timer and avoids saving the same time twice', async () => {
+    const baseTime = new Date('2026-12-05T00:00:00.000Z').getTime();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(baseTime);
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'growth_get_state') return initialDatabase;
+      if (command === 'growth_get_activity_time') {
+        return {
+          totals: { aiebSeconds: 60, millieSeconds: 30 },
+          bySkill: { 'skill-reading': { aiebSeconds: 60, millieSeconds: 30 } },
+          lastUpdatedUnix: 1_796_000_000,
+          supported: true,
+        };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    render(
+      <GrowthSkillTreeDrawer
+        isOpen
+        onClose={vi.fn()}
+        currentText='책 읽기'
+        documents={[]}
+        onJumpToDocument={vi.fn()}
+        onOpen3DForest={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('AIEB 1분')).toBeTruthy();
+    const startButton = await screen.findByRole('button', { name: '📖 독서 타이머 시작' });
+    fireEvent.click(startButton);
+    const stopButton = await screen.findByRole('button', { name: /독서 저장/ });
+    now.mockReturnValue(baseTime + 5 * 60_000);
+    fireEvent.click(stopButton);
+
+    expect(
+      await screen.findByText(/AIEB와 밀리의 전경 시간이 앱별로 자동 누적되었습니다/),
+    ).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith(
+      'growth_detect_and_log_activity',
+      expect.objectContaining({ isReadingMillie: true }),
+    );
+    now.mockRestore();
+  });
+
   it('stores measured elapsed hours when the user ends a reading session', async () => {
     const baseTime = new Date('2026-12-02T00:00:00.000Z').getTime();
     const now = vi.spyOn(Date, 'now').mockReturnValue(baseTime);
@@ -137,8 +213,9 @@ describe('GrowthSkillTreeDrawer', () => {
     );
     const startButton = await screen.findByRole('button', { name: '📖 독서 타이머 시작' });
     fireEvent.click(startButton);
+    const stopButton = await screen.findByRole('button', { name: /독서 저장/ });
     now.mockReturnValue(baseTime + 5 * 60_000);
-    fireEvent.click(screen.getByRole('button', { name: /독서 저장/ }));
+    fireEvent.click(stopButton);
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith('growth_detect_and_log_activity', {
         text: '책 읽기',
