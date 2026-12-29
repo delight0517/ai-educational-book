@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Minimal MCP stdio server (newline-delimited JSON-RPC) for the AIEB plugin.
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { TOOLS, defaultExportDir } from './lib.mjs';
 
 const dir = defaultExportDir();
@@ -47,7 +48,7 @@ export function handle(msg, exportDir = dir) {
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } };
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, '/')}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', (line) => {
     if (!line.trim()) return;
