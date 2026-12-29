@@ -416,6 +416,14 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
       <MenuItem label={_('Reading Statistics')} Icon={PiChartBar} onClick={openReadingStats} />
       <MenuItem label={_('Vocabulary')} Icon={PiCardsThree} onClick={openVocabulary} />
       <MenuItem
+        label='플래시 카드'
+        Icon={PiCardsThree}
+        onClick={() => {
+          setIsDropdownOpen?.(false);
+          setVocabularyDialogVisible(true, 'cards');
+        }}
+      />
+      <MenuItem
         label='내 책 쓰기'
         onClick={() => {
           setIsDropdownOpen?.(false);
