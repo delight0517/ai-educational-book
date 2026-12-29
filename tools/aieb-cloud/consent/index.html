@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIEB 연결 승인</title>
+<style>body{font:16px system-ui;background:#f4f5f8;color:#202534;margin:0}main{max-width:420px;margin:8vh auto;background:white;padding:24px;border-radius:16px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:5px 0;font:inherit}button{cursor:pointer}p{overflow-wrap:anywhere}</style></head>
+<body><main><h1>AIEB 연결 승인</h1><p id="status" role="status"></p>
+<form id="login" hidden><input type="email" name="email" placeholder="이메일" required autocomplete="email">
+<input type="password" name="password" placeholder="비밀번호" required autocomplete="current-password">
+<button>로그인</button><button type="button" id="signup">계정 만들기</button><button type="button" id="google">Google로 로그인</button></form>
+<section id="consent" hidden><p id="details"></p><button id="allow">허용</button><button id="deny">거절</button></section>
+</main><script type="module" src="/src.js"></script></body></html>
