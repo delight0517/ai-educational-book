@@ -33,6 +33,7 @@ interface NotionFloatingToolbarProps {
   selectedText: string;
   onApplyFormat: (format: FormatType) => void;
   onClose: () => void;
+  onShareCards?: () => void;
 }
 
 export const HIGHLIGHT_COLORS = [
@@ -48,6 +49,7 @@ export default function NotionFloatingToolbar({
   selectedText,
   onApplyFormat,
   onClose,
+  onShareCards,
 }: NotionFloatingToolbarProps) {
   const [showColorPicker, setShowColorPicker] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -76,6 +78,10 @@ export default function NotionFloatingToolbar({
         e.preventDefault();
       }}
     >
+      {onShareCards && (
+        <button type="button" className="btn btn-xs btn-ghost" onClick={onShareCards}
+          title="선택한 본문을 카드 클라우드에 공유">AI 카드</button>
+      )}
       {/* Heading Group */}
       <button
         type="button"
