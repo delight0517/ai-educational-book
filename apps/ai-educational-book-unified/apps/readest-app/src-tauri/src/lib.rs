@@ -820,6 +820,8 @@ pub fn run() {
             aieb_for_ai::for_ai_transfer_todo,
             aieb_for_ai::aieb_outbox_list,
             aieb_for_ai::aieb_outbox_ack,
+            aieb_for_ai::aieb_card_proposals_list,
+            aieb_for_ai::aieb_card_proposal_resolve,
             aieb_for_ai::aieb_proposals_list,
             aieb_for_ai::aieb_proposal_resolve,
             collab_book::bluecloud_login,
