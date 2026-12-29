@@ -149,7 +149,54 @@ export function proposeTodo(dir, { docId, items, reason }) {
   return { ok: true, proposalId: id, status: 'proposed', note: 'AIEB 앱에서 사용자가 승인하면 For AI에 기록됩니다.' };
 }
 
+/** Create a reviewable proposal from a selected passage. Never modifies saved cards. */
+export function proposeCards(dir, { docId, excerpt, cards, deck }) {
+  const doc = loadDocuments(dir).documents.find((item) => item.id === docId);
+  if (!doc) throw new Error('문서를 찾지 못했습니다.');
+  if (typeof excerpt !== 'string' || !excerpt.trim() || excerpt.length > 20000 ||
+      !String(doc.body || '').includes(excerpt)) {
+    throw new Error('본문에 실제로 있는 구절을 excerpt로 전달하세요.');
+  }
+  if (!Array.isArray(cards) || cards.length < 1 || cards.length > 100) {
+    throw new Error('카드는 1~100개여야 합니다.');
+  }
+  const clean = cards.map((card) => {
+    if (typeof card?.front !== 'string' || typeof card?.back !== 'string' ||
+        !card.front.trim() || !card.back.trim() ||
+        card.front.length > 4000 || card.back.length > 12000) {
+      throw new Error('카드의 질문과 답을 길이 제한 안에서 입력하세요.');
+    }
+    return { front: card.front.trim(), back: card.back.trim() };
+  });
+  const id = `cards-${crypto.randomUUID().replace(/-/g, '')}`;
+  const record = {
+    id, status: 'proposed', createdAt: new Date().toISOString(),
+    docId, docTitle: String(doc.title || ''), excerpt,
+    deck: typeof deck === 'string' && deck.trim() ? deck.trim().slice(0, 100) : 'AI 제안',
+    cards: clean, source: 'aieb-plugin',
+  };
+  writeAtomic(path.join(dir, 'card-proposals', `${id}.json`), record);
+  return { ok: true, proposalId: id, count: clean.length, status: 'proposed',
+    note: 'AIEB 플래시 카드 화면에서 확인 후 추가하세요.' };
+}
+
 export const TOOLS = [
+  {
+    name: 'aieb_propose_cards',
+    description: '사용자가 지정한 AIEB 본문 구절에서 질문과 답 카드를 제안한다. 원문 excerpt를 그대로 전달한다. 앱에서 사용자가 확인해야 저장된다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        doc_id: { type: 'string' }, excerpt: { type: 'string' }, deck: { type: 'string' },
+        cards: { type: 'array', minItems: 1, maxItems: 100, items: {
+          type: 'object', properties: { front: { type: 'string' }, back: { type: 'string' } },
+          required: ['front', 'back'], additionalProperties: false,
+        } },
+      },
+      required: ['doc_id', 'excerpt', 'cards'],
+    },
+    run: (dir, a) => proposeCards(dir, { docId: a.doc_id, excerpt: a.excerpt, cards: a.cards, deck: a.deck }),
+  },
   {
     name: 'aieb_list_documents',
     description: 'AIEB 작성기 문서 목록(읽기 전용). date=YYYY-MM-DD(생성/수정일), since/until=ISO, query=본문·제목 검색.',
