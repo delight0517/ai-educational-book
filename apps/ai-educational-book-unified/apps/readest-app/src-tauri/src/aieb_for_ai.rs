@@ -397,6 +397,31 @@ pub async fn aieb_proposal_resolve(app: AppHandle, id: String, approve: bool) ->
     Ok(v)
 }
 
+// Card proposals stay separate from saved cards until the user approves them.
+#[tauri::command]
+pub async fn aieb_card_proposals_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    Ok(read_records(&sub_dir(&app, "card-proposals")?)
+        .into_iter()
+        .filter(|p| p.get("status").and_then(|s| s.as_str()) == Some("proposed"))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn aieb_card_proposal_resolve(app: AppHandle, id: String, approve: bool) -> Result<(), String> {
+    if !safe_id(&id) {
+        return Err("잘못된 카드 제안 id".into());
+    }
+    let p = sub_dir(&app, "card-proposals")?.join(format!("{id}.json"));
+    let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+    let mut proposal: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if proposal.get("status").and_then(|v| v.as_str()) != Some("proposed") {
+        return Err("이미 처리된 제안입니다.".into());
+    }
+    proposal["status"] = json!(if approve { "approved" } else { "rejected" });
+    proposal["resolvedAt"] = json!(iso_from_ms(now_ms()));
+    write_atomic(&p, &serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
