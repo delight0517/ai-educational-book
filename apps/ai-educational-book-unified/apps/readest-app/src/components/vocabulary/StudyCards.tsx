@@ -1,0 +1,481 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import type { AppService } from '@/types/system';
+import type { VocabularyEntry } from '@/services/vocabulary/types';
+import {
+  FLASHCARD_FILE,
+  dueCards,
+  makeCard,
+  mergeStudyCards,
+  parseStudyFile,
+  parseCardRows,
+  quizOptions,
+  rateCard,
+  type Rating,
+  type StudyCard,
+} from '@/services/flashcards';
+
+interface Props {
+  appService: AppService | null | undefined;
+  vocabulary: VocabularyEntry[];
+}
+
+const ratings: { value: Rating; label: string }[] = [
+  { value: 'again', label: '다시' },
+  { value: 'hard', label: '어려움' },
+  { value: 'good', label: '좋음' },
+  { value: 'easy', label: '쉬움' },
+];
+const button = 'btn btn-contrast eink-bordered min-h-11';
+const secondary = 'btn btn-ghost eink-bordered min-h-11';
+
+export default function StudyCards({ appService, vocabulary }: Props) {
+  const [cards, setCards] = useState<StudyCard[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [mode, setMode] = useState<'cards' | 'review' | 'quiz'>('cards');
+  const [deck, setDeck] = useState('');
+  const [front, setFront] = useState('');
+  const [back, setBack] = useState('');
+  const [newDeck, setNewDeck] = useState('기본');
+  const [rows, setRows] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const [choice, setChoice] = useState('');
+  const [walk, setWalk] = useState(false);
+  const [audio, setAudio] = useState(false);
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    let active = true;
+    setLoaded(false);
+    setError('');
+    if (!appService) return;
+    void (async () => {
+      try {
+        const data = (await appService.exists(FLASHCARD_FILE, 'Data'))
+          ? parseStudyFile((await appService.readFile(FLASHCARD_FILE, 'Data', 'text')) as string)
+              .cards
+          : [];
+        if (active) {
+          setCards(data);
+          setLoaded(true);
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [appService]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const decks = useMemo(() => [...new Set(cards.map((card) => card.deck))].sort(), [cards]);
+  const filtered = useMemo(
+    () => cards.filter((card) => !deck || card.deck === deck),
+    [cards, deck],
+  );
+  const due = useMemo(() => dueCards(cards, now, deck), [cards, now, deck]);
+  const current = due[0];
+  const options = current ? quizOptions(current, filtered) : [];
+
+  useEffect(() => {
+    setRevealed(false);
+    setChoice('');
+  }, [current?.id, mode]);
+
+  useEffect(() => {
+    if (!audio || mode === 'cards' || !current || !('speechSynthesis' in window)) return;
+    const utterance = new SpeechSynthesisUtterance(revealed ? current.back : current.front);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+    return () => window.speechSynthesis.cancel();
+  }, [audio, mode, current, revealed]);
+
+  const save = async (next: StudyCard[]) => {
+    if (!appService || !loaded || busy) return false;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await appService.writeFile(
+        FLASHCARD_FILE,
+        'Data',
+        JSON.stringify({ version: 1, cards: next }),
+      );
+      setCards(next);
+      setNow(Date.now());
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!front.trim() || !back.trim()) return;
+    const next = editing
+      ? cards.map((card) =>
+          card.id === editing
+            ? { ...card, front: front.trim(), back: back.trim(), deck: newDeck.trim() || '기본' }
+            : card,
+        )
+      : [makeCard(front, back, newDeck), ...cards];
+    if (await save(next)) {
+      setFront('');
+      setBack('');
+      setEditing(null);
+      setMessage('카드를 저장했습니다.');
+    }
+  };
+
+  const addRows = async () => {
+    try {
+      const incoming = parseCardRows(rows, newDeck);
+      if (await save([...incoming, ...cards])) {
+        setRows('');
+        setMessage(`${incoming.length}개 카드를 저장했습니다.`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const importWords = async () => {
+    const sources = new Set(cards.map((card) => card.source));
+    const incoming = vocabulary
+      .filter(
+        (entry) =>
+          !entry.deletedAt && !!entry.hint?.trim() && !sources.has(`vocabulary:${entry.id}`),
+      )
+      .map((entry) => makeCard(entry.word, entry.hint!, '독서 단어', `vocabulary:${entry.id}`));
+    if (!incoming.length) {
+      setMessage('새로 가져올 뜻이 저장된 단어가 없습니다.');
+      return;
+    }
+    if (await save([...incoming, ...cards]))
+      setMessage(`${incoming.length}개 단어를 카드로 가져왔습니다.`);
+  };
+
+  const importFile = async (file: File) => {
+    try {
+      const incoming = parseStudyFile(await file.text()).cards;
+      const next = mergeStudyCards(cards, incoming);
+      if (await save(next))
+        setMessage(`${next.length - cards.length}개 카드를 가져왔습니다. 기존 ID는 유지합니다.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const exportFile = async () => {
+    if (!appService) return;
+    try {
+      const saved = await appService.saveFile(
+        'study-cards.json',
+        JSON.stringify({ version: 1, cards }, null, 2),
+        { mimeType: 'application/json' },
+      );
+      if (saved) setMessage('백업을 저장했습니다.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const rate = async (rating: Rating) => {
+    if (!current || !revealed) return;
+    await save(
+      cards.map((card) => (card.id === current.id ? rateCard(card, rating, Date.now()) : card)),
+    );
+  };
+
+  if (error && !loaded) return <p role='alert'>카드를 읽을 수 없습니다. {error}</p>;
+  if (!loaded) return <p role='status'>카드를 불러오는 중입니다.</p>;
+
+  return (
+    <section className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1'>
+      <div className='flex flex-wrap gap-2' aria-label='학습 화면'>
+        {(
+          [
+            ['cards', '카드 모음'],
+            ['review', '복습'],
+            ['quiz', '객관식 학습'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type='button'
+            className={mode === value ? button : secondary}
+            aria-pressed={mode === value}
+            onClick={() => {
+              setMode(value);
+              setMessage('');
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p role='alert' className='text-error'>
+          {error}
+        </p>
+      )}
+      {message && <p role='status'>{message}</p>}
+      <label className='flex items-center gap-2'>
+        카드 묶음
+        <select
+          className='select eink-bordered flex-1'
+          value={deck}
+          onChange={(e) => setDeck(e.target.value)}
+        >
+          <option value=''>전체</option>
+          {decks.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p role='status' className='text-sm'>
+        전체 {filtered.length}개 · 지금 복습 {due.length}개
+      </p>
+      {mode === 'cards' ? (
+        <>
+          <form
+            onSubmit={(e) => void add(e)}
+            className='eink-bordered flex flex-col gap-2 rounded-xl p-3'
+          >
+            <h3 className='font-semibold'>{editing ? '카드 수정' : '새 카드 만들기'}</h3>
+            <input
+              className='input eink-bordered'
+              aria-label='카드 묶음 이름'
+              placeholder='묶음 이름'
+              value={newDeck}
+              onChange={(e) => setNewDeck(e.target.value)}
+            />
+            <textarea
+              className='textarea eink-bordered'
+              aria-label='질문 또는 단어'
+              placeholder='질문 또는 단어'
+              value={front}
+              onChange={(e) => setFront(e.target.value)}
+              required
+            />
+            <textarea
+              className='textarea eink-bordered'
+              aria-label='답 또는 뜻'
+              placeholder='답 또는 뜻'
+              value={back}
+              onChange={(e) => setBack(e.target.value)}
+              required
+            />
+            <div className='flex gap-2'>
+              <button className={button} disabled={busy || !front.trim() || !back.trim()}>
+                {editing ? '수정 저장' : '카드 추가'}
+              </button>
+              {editing && (
+                <button
+                  type='button'
+                  className={secondary}
+                  onClick={() => {
+                    setEditing(null);
+                    setFront('');
+                    setBack('');
+                  }}
+                >
+                  취소
+                </button>
+              )}
+            </div>
+          </form>
+          <details className='eink-bordered rounded-lg p-3'>
+            <summary className='cursor-pointer font-semibold'>여러 카드 한 번에 추가</summary>
+            <p className='my-2 text-sm'>
+              한 줄에 질문과 답을 탭으로 구분해 붙여 넣으세요. 위의 묶음 이름을 사용합니다.
+            </p>
+            <textarea
+              className='textarea eink-bordered w-full'
+              aria-label='탭으로 구분한 카드'
+              value={rows}
+              onChange={(e) => setRows(e.target.value)}
+            />
+            <button
+              className={button}
+              disabled={busy || !rows.trim()}
+              onClick={() => void addRows()}
+            >
+              일괄 추가
+            </button>
+          </details>
+          <div className='flex flex-wrap gap-2'>
+            <button className={secondary} disabled={busy} onClick={() => void importWords()}>
+              독서 단어 가져오기
+            </button>
+            <button className={secondary} disabled={busy} onClick={() => void exportFile()}>
+              JSON 백업
+            </button>
+            <label className={secondary}>
+              백업 가져오기
+              <input
+                type='file'
+                accept='.json,application/json'
+                className='sr-only'
+                disabled={busy}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void importFile(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+          <ul className='flex flex-col gap-2'>
+            {filtered.map((card) => (
+              <li key={card.id} className='eink-bordered rounded-lg p-3'>
+                <p className='break-words font-semibold'>{card.front}</p>
+                <p className='break-words text-sm'>{card.back}</p>
+                <p className='text-xs'>
+                  {card.deck} · 복습 {card.reviews}회 · {new Date(card.dueAt).toLocaleDateString()}
+                </p>
+                <div className='mt-2 flex gap-2'>
+                  <button
+                    className={secondary}
+                    disabled={busy}
+                    onClick={() => {
+                      setEditing(card.id);
+                      setFront(card.front);
+                      setBack(card.back);
+                      setNewDeck(card.deck);
+                    }}
+                  >
+                    수정
+                  </button>
+                  <button
+                    className={secondary}
+                    disabled={busy}
+                    onClick={() => {
+                      if (deleting !== card.id) setDeleting(card.id);
+                      else
+                        void save(cards.filter((item) => item.id !== card.id)).then((ok) => {
+                          if (ok) {
+                            setDeleting(null);
+                            if (editing === card.id) {
+                              setEditing(null);
+                              setFront('');
+                              setBack('');
+                            }
+                          }
+                        });
+                    }}
+                  >
+                    {deleting === card.id ? '삭제 확인' : '삭제'}
+                  </button>
+                  {deleting === card.id && (
+                    <button className={secondary} onClick={() => setDeleting(null)}>
+                      취소
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <>
+          <div className='flex flex-wrap gap-3 text-sm'>
+            <label className='flex items-center gap-2'>
+              <input type='checkbox' checked={walk} onChange={(e) => setWalk(e.target.checked)} />{' '}
+              이동 모드
+            </label>
+            <label className='flex items-center gap-2'>
+              <input
+                type='checkbox'
+                checked={audio}
+                disabled={typeof window === 'undefined' || !('speechSynthesis' in window)}
+                onChange={(e) => setAudio(e.target.checked)}
+              />{' '}
+              소리로 읽기
+            </label>
+          </div>
+          {walk && (
+            <p className='text-sm'>
+              주변을 살피고 안전한 곳에서 조작하세요. 음성은 화면에서 켤 수 있습니다.
+            </p>
+          )}
+          {!current ? (
+            <p role='status'>
+              지금 복습할 카드가 없습니다. 새 카드를 추가하거나 나중에 다시 확인하세요.
+            </p>
+          ) : (
+            <>
+              <div
+                className={
+                  'eink-bordered flex flex-col items-center justify-center gap-4 rounded-xl p-5 text-center ' +
+                  (walk ? 'min-h-52' : 'min-h-32')
+                }
+              >
+                <p className='text-sm'>{current.deck}</p>
+                <h3 className='break-words text-2xl font-bold'>{current.front}</h3>
+                {revealed && <p className='break-words text-xl'>{current.back}</p>}
+              </div>
+              {mode === 'quiz' && !revealed && options.length > 1 ? (
+                <div className='grid gap-2'>
+                  {options.map((option) => (
+                    <button
+                      key={option}
+                      className={secondary}
+                      onClick={() => {
+                        setChoice(option);
+                        setRevealed(true);
+                      }}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                !revealed && (
+                  <button className={button + ' min-h-14'} onClick={() => setRevealed(true)}>
+                    답 보기
+                  </button>
+                )
+              )}
+              {revealed && (
+                <>
+                  {choice && (
+                    <p role='status'>
+                      {choice === current.back ? '정답입니다.' : '다시 기억해 보세요.'}
+                    </p>
+                  )}
+                  <div className='grid grid-cols-2 gap-2'>
+                    {ratings.map(({ value, label }) => (
+                      <button
+                        key={value}
+                        className={button + ' min-h-14'}
+                        disabled={busy}
+                        onClick={() => void rate(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
