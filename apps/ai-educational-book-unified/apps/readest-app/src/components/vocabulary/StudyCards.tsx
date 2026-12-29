@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { AppService } from '@/types/system';
 import type { VocabularyEntry } from '@/services/vocabulary/types';
 import { isTauriAppPlatform } from '@/services/environment';
+import { supabase } from '@/utils/supabase';
+import {
+  cardCloudEnabled, listCloudProposals, resolveCloudProposal,
+} from '@/services/aiebCardCloud';
 import {
   FLASHCARD_FILE,
   dueCards,
@@ -21,6 +25,7 @@ interface CardProposal {
   excerpt: string;
   deck: string;
   cards: { front: string; back: string }[];
+  cloud?: boolean;
 }
 
 function validProposal(p: CardProposal): boolean {
@@ -76,6 +81,9 @@ export default function StudyCards({ appService, vocabulary }: Props) {
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmBatch, setConfirmBatch] = useState(false);
   const [proposals, setProposals] = useState<CardProposal[]>([]);
+  const [cloudUser, setCloudUser] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [choice, setChoice] = useState('');
   const [walk, setWalk] = useState(false);
@@ -155,6 +163,45 @@ export default function StudyCards({ appService, vocabulary }: Props) {
     }
   };
 
+  useEffect(() => {
+    if (!cardCloudEnabled) return;
+    let active = true;
+    void supabase.auth.getUser().then(({ data }) => {
+      if (active) setCloudUser(data.user?.id || '');
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_, session) => {
+      setCloudUser(session?.user.id || '');
+      setProposals((list) => list.filter((p) => !p.cloud));
+    });
+    return () => { active = false; subscription.unsubscribe(); };
+  }, []);
+
+  const signInCloud = async (event: React.FormEvent) => {
+    event.preventDefault();
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      setPassword('');
+      setMessage('카드 클라우드 계정에 로그인했습니다.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const refreshCloud = async () => {
+    try {
+      const list = await listCloudProposals();
+      const mapped = list.map((p) => ({
+        id: p.id, deck: p.deck, cards: p.cards, docTitle: p.aieb_passages.title,
+        excerpt: p.aieb_passages.body, cloud: true,
+      })).filter(validProposal);
+      setProposals((existing) => [...existing.filter((p) => !p.cloud), ...mapped]);
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
   const refreshProposals = async () => {
     if (!isTauriAppPlatform()) return;
     try {
@@ -184,8 +231,12 @@ export default function StudyCards({ appService, vocabulary }: Props) {
         });
         if (incoming.length && !(await save([...incoming, ...cards]))) return;
       }
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('aieb_card_proposal_resolve', { id: proposal.id, approve });
+      if (proposal.cloud) {
+        await resolveCloudProposal(proposal.id, approve);
+      } else {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('aieb_card_proposal_resolve', { id: proposal.id, approve });
+      }
       setProposals((list) => list.filter((p) => p.id !== proposal.id));
       setMessage(approve ? '제안 카드를 저장했습니다.' : '제안을 거절했습니다.');
     } catch (cause) {
@@ -412,6 +463,36 @@ export default function StudyCards({ appService, vocabulary }: Props) {
               />
             </label>
           </div>
+          {cardCloudEnabled && (
+            <section className='eink-bordered rounded-lg p-3'>
+              <h3 className='font-semibold'>GPT 계정 연결</h3>
+              {cloudUser ? (
+                <button className={secondary} onClick={() => void refreshCloud()}>클라우드 제안 불러오기</button>
+              ) : (
+                <form className='flex flex-col gap-2' onSubmit={(e) => void signInCloud(e)}>
+                  <input className='input eink-bordered' type='email' autoComplete='username'
+                    aria-label='클라우드 이메일' value={email} onChange={(e) => setEmail(e.target.value)} required />
+                  <input className='input eink-bordered' type='password' autoComplete='current-password'
+                    aria-label='클라우드 비밀번호' value={password} onChange={(e) => setPassword(e.target.value)} required />
+                  <button className={button}>계정 로그인</button>
+                </form>
+              )}
+            </section>
+          )}
+          {proposals.some((p) => p.cloud) && (
+            <section className='eink-bordered rounded-lg p-3'>
+              <h3 className='font-semibold'>클라우드 카드 제안</h3>
+              {proposals.filter((p) => p.cloud).map((p) => (
+                <article key={p.id} className='my-2 border-t p-2'>
+                  <p>{p.docTitle} · {p.deck}</p>
+                  <blockquote className='max-h-32 overflow-y-auto text-sm'>{p.excerpt}</blockquote>
+                  <ul>{p.cards.map((c, index) => <li key={index}>{c.front} — {c.back}</li>)}</ul>
+                  <button className={button} disabled={busy} onClick={() => void resolveProposal(p, true)}>추가 승인</button>
+                  <button className={secondary} disabled={busy} onClick={() => void resolveProposal(p, false)}>거절</button>
+                </article>
+              ))}
+            </section>
+          )}
           {isTauriAppPlatform() && (
             <section className='eink-bordered rounded-lg p-3'>
               <div className='flex flex-wrap items-center gap-2'>
@@ -427,7 +508,7 @@ export default function StudyCards({ appService, vocabulary }: Props) {
               {proposals.length === 0 && (
                 <p className='text-sm'>연결된 로컬 플러그인의 제안이 없습니다.</p>
               )}
-              {proposals.map((proposal) => (
+              {proposals.filter((p) => !p.cloud).map((proposal) => (
                 <article key={proposal.id} className='my-2 border-t p-2'>
                   <p className='font-semibold'>
                     {proposal.docTitle} · {proposal.deck}
