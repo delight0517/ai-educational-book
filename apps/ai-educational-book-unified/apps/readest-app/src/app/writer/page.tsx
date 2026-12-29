@@ -27,6 +27,7 @@ import StenoPanel from '@/components/steno/StenoPanel';
 import OnlyChatMiniPanel from '@/components/chat/OnlyChatMiniPanel';
 import GoogleDriveSyncModal from '@/components/sync/GoogleDriveSyncModal';
 import { reconcileBookSync } from '@/services/sync/bookWorkspaceSync';
+import { cardCloudEnabled, shareCardPassage } from '@/services/aiebCardCloud';
 import NotionFloatingToolbar, {
   type FormatType,
   type FloatingToolbarPosition,
@@ -3268,6 +3269,14 @@ export default function WriterPage() {
                     <NotionFloatingToolbar
                       position={floatingToolbarPos}
                       selectedText={selectedSnippet}
+                      onShareCards={cardCloudEnabled ? () => {
+                        const passage = selectedSnippet;
+                        if (passage.length > 20000) { window.alert('본문은 20,000자까지 공유할 수 있습니다.'); return; }
+                        if (!window.confirm('선택한 본문을 로그인한 카드 클라우드 계정에 공유할까요?')) return;
+                        void shareCardPassage(documentTitle, passage)
+                          .then(() => window.alert('선택한 본문을 공유했습니다.'))
+                          .catch((error) => window.alert(error.message || String(error)));
+                      } : undefined}
                       onApplyFormat={handleApplyFormat}
                                             onClose={() => {
                         floatingToolbarOpenRef.current = false;
