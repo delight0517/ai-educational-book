@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listDocuments, readDocument, listOutbox, confirmDelivery, proposeTodo } from '../lib.mjs';
+import { listDocuments, readDocument, listOutbox, confirmDelivery, proposeTodo, proposeCards } from '../lib.mjs';
 import { handle } from '../server.mjs';
 
 function fixture() {
@@ -62,9 +62,19 @@ test('confirm_delivery flips only pending requests and validates ids', () => {
 test('mcp handler lists tools and returns tool errors as isError', () => {
   const dir = fixture();
   const list = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, dir);
-  assert.equal(list.result.tools.length, 5);
+  assert.equal(list.result.tools.length, 6);
   const bad = handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'aieb_read_document', arguments: { id: 'zzz' } } }, dir);
   assert.equal(bad.result.isError, true);
   const ok = handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'aieb_list_documents', arguments: { date: '2026-12-18' } } }, dir);
   assert.match(ok.result.content[0].text, /book-1/);
+});
+
+test('card proposals require a real excerpt and valid cards', () => {
+  const dir = fixture();
+  const result = proposeCards(dir, { docId: 'book-1', excerpt: 'buy me', cards: [{ front: '뜻?', back: '나를 사라' }] });
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'card-proposals', result.proposalId + '.json'), 'utf8'));
+  assert.equal(saved.status, 'proposed');
+  assert.equal(saved.cards.length, 1);
+  assert.throws(() => proposeCards(dir, { docId: 'book-1', excerpt: 'invented', cards: [{ front: 'Q', back: 'A' }] }));
+  assert.throws(() => proposeCards(dir, { docId: 'book-1', excerpt: 'buy me', cards: [{ front: '', back: 'A' }] }));
 });
