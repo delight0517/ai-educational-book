@@ -3,8 +3,9 @@ import type { AppService } from '@/types/system';
 import type { VocabularyEntry } from '@/services/vocabulary/types';
 import { isTauriAppPlatform } from '@/services/environment';
 import { supabase } from '@/utils/supabase';
+import { openExternalUrl } from '@/utils/open';
 import {
-  cardCloudEnabled, listCloudProposals, resolveCloudProposal,
+  cardCloudEnabled, cloudflareOrigin, setCloudflareToken, hasCloudflareToken, clearCloudflareToken, listCloudProposals, resolveCloudProposal,
 } from '@/services/aiebCardCloud';
 import {
   FLASHCARD_FILE,
@@ -82,6 +83,7 @@ export default function StudyCards({ appService, vocabulary }: Props) {
   const [confirmBatch, setConfirmBatch] = useState(false);
   const [proposals, setProposals] = useState<CardProposal[]>([]);
   const [cloudUser, setCloudUser] = useState('');
+  const [connectionKey, setConnectionKey] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [revealed, setRevealed] = useState(false);
@@ -165,6 +167,10 @@ export default function StudyCards({ appService, vocabulary }: Props) {
 
   useEffect(() => {
     if (!cardCloudEnabled) return;
+    if (cloudflareOrigin) {
+      setCloudUser(hasCloudflareToken() ? 'cloudflare' : '');
+      return;
+    }
     let active = true;
     void supabase.auth.getUser().then(({ data }) => {
       if (active) setCloudUser(data.user?.id || '');
@@ -466,7 +472,31 @@ export default function StudyCards({ appService, vocabulary }: Props) {
           {cardCloudEnabled && (
             <section className='eink-bordered rounded-lg p-3'>
               <h3 className='font-semibold'>GPT 계정 연결</h3>
-              {cloudUser ? (
+              {cloudflareOrigin ? (
+                cloudUser ? (
+                  <div className='flex flex-wrap gap-2'>
+                    <button className={secondary} onClick={() => void refreshCloud()}>클라우드 제안 불러오기</button>
+                    <button className={secondary} onClick={() => {
+                      clearCloudflareToken(); setCloudUser(''); setProposals(list => list.filter(p => !p.cloud));
+                    }}>연결 해제</button>
+                  </div>
+                ) : (
+                  <form className='flex flex-col gap-2' onSubmit={e => {
+                    e.preventDefault();
+                    try {
+                      setCloudflareToken(connectionKey.trim()); setConnectionKey(''); setCloudUser('cloudflare');
+                      setMessage('연결 키를 이 세션에 저장했습니다.');
+                    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+                  }}>
+                    <button type='button' className={secondary} onClick={() => openExternalUrl(cloudflareOrigin + '/account')}>
+                      Google 로그인 및 연결 키 만들기
+                    </button>
+                    <input type='password' autoComplete='off' className='input eink-bordered'
+                      aria-label='Cloudflare 연결 키' value={connectionKey} onChange={e => setConnectionKey(e.target.value)} required />
+                    <button className={button}>연결</button>
+                  </form>
+                )
+              ) : cloudUser ? (
                 <button className={secondary} onClick={() => void refreshCloud()}>클라우드 제안 불러오기</button>
               ) : (
                 <form className='flex flex-col gap-2' onSubmit={(e) => void signInCloud(e)}>

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aieb-study-cards",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://REPLACE-WITH-YOUR-WORKER.workers.dev",
+    "APP_ORIGINS": ""
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "aieb-study-cards",
+    "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+    "migrations_dir": "migrations"
+  }],
+  "kv_namespaces": [{
+    "binding": "OAUTH_KV",
+    "id": "REPLACE_WITH_KV_NAMESPACE_ID"
+  }]
+}
