@@ -1,0 +1,23 @@
+name: Verify live read-only
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify configured accounts
+        env:
+          AIEB_READONLY_URL: ${{ secrets.AIEB_READONLY_URL }}
+          AIEB_READONLY_TOKEN: ${{ secrets.AIEB_READONLY_TOKEN }}
+          SECOM_READONLY_URL: ${{ secrets.SECOM_READONLY_URL }}
+          SECOM_READONLY_TOKEN: ${{ secrets.SECOM_READONLY_TOKEN }}
+          BLUECLOUD_USERNAME: ${{ secrets.BLUECLOUD_USERNAME }}
+          BLUECLOUD_PIN: ${{ secrets.BLUECLOUD_PIN }}
+        run: npm run verify:live-readonly

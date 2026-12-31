@@ -37,3 +37,11 @@ All AI agents (Codex, Antigravity, Claude Code, OnlyChat) working in `C:\Users\d
 
 ## Rollback guard (mandatory before BBS release / install / session end)
 Run `pwsh scripts/Check-RollbackGuard.ps1 -Fetch`. Non-zero exit = uncommitted, unpushed or diverged work; fix before releasing the BBS reservation. Never build/install a release from a branch that is behind or diverged from origin.
+
+## Atlas BBS 기능 브랜치 예외
+
+- 격리된 기능 브랜치의 푸시와 PR 생성은 로컬 BBS 임대가 응답하지 않아도 진행한다. 기존 브랜치와 파일을 덮어쓰지 않는다.
+- main 직접 푸시와 강제 푸시는 금지한다. 동일 기기 워킹트리 덮어쓰기는 임대 확인 및 사용자 승인 없이 수행하지 않는다.
+- 로컬 *.patch 파일만 남기고 종료하지 않는다. 기능 브랜치에 커밋·푸시하고 PR을 생성한다. 실제 권한 오류는 기록한다.
+- GitHub Actions concurrency는 해당 워크플로 실행만 직렬화한다. 기기 간 파일 잠금을 대체하지 않는다. 배포 워크플로에는 brainwire-main-deploy-lock 그룹과 cancel-in-progress: false를 사용한다.
+- CI와 보호 경로 검토를 통과한 일반 PR은 저장소 배포 정책을 따른다. 권한·시크릿·결제·보안·영구 삭제 경로는 별도 검토한다.
