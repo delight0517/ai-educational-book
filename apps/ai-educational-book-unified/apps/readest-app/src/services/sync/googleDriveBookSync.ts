@@ -8,11 +8,28 @@ import { hasValidWebDriveToken } from './providers/gdrive/auth/webTokenStore';
 import { isWebAppPlatform } from '@/services/environment';
 import type { BookWorkspace } from '@/services/bookDocuments';
 import { clearBookSyncCache, syncBookDocuments } from './bookWorkspaceSync';
+import { exportClaudeInbox } from '@/services/claudeInbox';
 
 
 const GDRIVE_AUTOSYNC_KEY = 'aieb_gdrive_autosync_v1';
 const GDRIVE_LAST_SYNC_KEY = 'aieb_gdrive_last_sync_v1';
 const GDRIVE_CACHED_ACCOUNT_KEY = 'aieb_gdrive_account_label_v1';
+const CLAUDE_INBOX_EXPORTED_KEY = 'aieb_claude_inbox_exported_v1';
+
+// A failed #claude copy must never fail the manuscript sync itself.
+const syncClaudeInbox = async (
+  provider: Parameters<typeof exportClaudeInbox>[0],
+  workspace: BookWorkspace,
+): Promise<void> => {
+  if (typeof window === 'undefined') return;
+  try {
+    const exported = JSON.parse(localStorage.getItem(CLAUDE_INBOX_EXPORTED_KEY) || '{}');
+    const next = await exportClaudeInbox(provider, workspace, exported);
+    localStorage.setItem(CLAUDE_INBOX_EXPORTED_KEY, JSON.stringify(next));
+  } catch (e) {
+    console.warn('Could not copy #claude notes to Google Drive:', e);
+  }
+};
 
 export interface GoogleDriveSyncStatus {
   connected: boolean;
@@ -109,6 +126,7 @@ export const syncBookWorkspaceWithGoogleDrive = (localWorkspace: BookWorkspace):
       ? localStorage.getItem(GDRIVE_CACHED_ACCOUNT_KEY) || 'default'
       : 'default';
     const result = await syncBookDocuments(provider, localWorkspace, account);
+    await syncClaudeInbox(provider, result.workspace);
     const syncedAt = new Date().toLocaleString('ko-KR', {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
     });

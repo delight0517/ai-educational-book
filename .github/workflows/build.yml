@@ -70,7 +70,7 @@ jobs:
           pnpm setup-vendors
       - name: Test opt-in updater and About controls
         working-directory: apps/ai-educational-book-unified/apps/readest-app
-        run: pnpm exec vitest run src/__tests__/components/update/UpdateFloatingBadge.test.tsx src/__tests__/components/AboutWindow.test.tsx
+        run: pnpm exec vitest run src/__tests__/components/update/UpdateFloatingBadge.test.tsx src/__tests__/components/AboutWindow.test.tsx src/__tests__/services/claude-inbox.test.ts
       - name: Build static frontend
         working-directory: apps/ai-educational-book-unified/apps/readest-app
         env:
