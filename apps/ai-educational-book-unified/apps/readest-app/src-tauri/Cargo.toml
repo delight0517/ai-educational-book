@@ -232,7 +232,11 @@ discord-rich-presence = "1.0.0"
 winreg = "0.52"
 # Forces a nonclient-area recalculation on the hidden main window before its
 # saved geometry is restored (see restore_main_window_state in src/lib.rs).
+windows-collections = "0.2"
 windows = { version = "0.61", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "UI_Input_Inking",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",

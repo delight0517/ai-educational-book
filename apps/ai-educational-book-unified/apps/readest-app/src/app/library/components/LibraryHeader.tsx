@@ -428,6 +428,15 @@ const LibraryHeader: React.FC<LibraryHeaderProps> = ({
               <PiNotePencil role='none' size={iconSize18} />
               <span className='hidden sm:inline'>내 노트</span>
             </button>
+            <button
+              type='button'
+              onClick={() => window.location.assign('/think/index.html')}
+              aria-label='생각 펼치기'
+              title='생각 펼치기'
+              className='exclude-title-bar-mousedown btn btn-ghost h-8 min-h-8 px-2.5 text-xs font-medium whitespace-nowrap'
+            >
+              생각 펼치기
+            </button>
             <Dropdown
               label={_('View Menu')}
               className='exclude-title-bar-mousedown dropdown-bottom dropdown-end'

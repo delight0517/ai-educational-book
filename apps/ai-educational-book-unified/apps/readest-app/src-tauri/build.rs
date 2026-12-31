@@ -113,6 +113,7 @@ fn main() {
             "aieb_append_developer_todo",
             "aieb_cancel_release_update",
             "aieb_install_release_update",
+            "aieb_recognize_ink",
             "aieb_knowledge_add_link",
             "aieb_knowledge_capture",
             "aieb_knowledge_delete_card",

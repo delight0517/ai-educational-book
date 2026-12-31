@@ -282,6 +282,11 @@ export function parsePortableBookPackage(rawJson: string): PortableBookPackageV1
     throw new Error('패키지 자산(assets) 또는 버전 이력(versionHistory) 형식이 올바르지 않습니다.');
   }
 
+  const expectedHash = computeContentHash(`${candidate.metadata.title}\n\n${candidate.content.markdown}`);
+  if (candidate.metadata.contentHash !== expectedHash) {
+    throw new Error('책 패키지 본문 무결성 검증에 실패했습니다. 원본 파일을 다시 확인하세요.');
+  }
+
   return candidate as PortableBookPackageV1;
 }
 

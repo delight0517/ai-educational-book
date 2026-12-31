@@ -9,6 +9,7 @@ const { mockStream, mockCheckStatus, mockExtractPdf } = vi.hoisted(() => ({
 
 vi.mock('@/services/chat/onlyChatService', () => ({
   checkOnlyChatServiceStatus: mockCheckStatus,
+  extractAiActionBlocks: () => [],
   extractSuggestedManuscript: () => ({ suggestedText: null }),
   publishManuscriptTo3F: vi.fn(),
   requestManuscriptFeedbackStream: mockStream,
@@ -410,5 +411,150 @@ describe('OnlyChatMiniPanel immersive chat, history, and PDF context', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
     expect(screen.getByTestId('reading-comfort-toggle').className).toContain('btn-primary');
+  });
+
+  it('supports draft input while streaming, Ctrl+Shift+Y focus, overlay history drawer, and Escape focus restore', async () => {
+    let resolveFirstStream!: (value: string) => void;
+    mockStream
+      .mockImplementationOnce(
+        ({ onDelta }) =>
+          new Promise<string>((resolve) => {
+            onDelta('첫 번째 응답 생성 중...');
+            resolveFirstStream = resolve;
+          }),
+      )
+      .mockImplementationOnce(async ({ onDelta }) => {
+        onDelta('두 번째 응답 완료');
+        return '두 번째 응답 완료';
+      });
+
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='초안 입력 테스트'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const zenBtn = screen.getByRole('button', { name: /몰입 모드/ });
+    expect(zenBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(zenBtn);
+    expect(screen.getByRole('button', { name: /집중 해제/ }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    // History drawer overlays in immersive mode and Escape restores focus to history toggle button
+    const historyBtn = screen.getByTitle(/과거 대화 목록 열기/);
+    expect(historyBtn.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(historyBtn);
+    expect(historyBtn.getAttribute('aria-expanded')).toBe('true');
+    const drawer = screen.getByTestId('chat-history-drawer');
+    expect(drawer.className).toContain('absolute');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('chat-history-drawer')).toBeNull();
+    expect(historyBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(historyBtn);
+
+    // Ctrl+Shift+Y focuses the composer textarea
+    fireEvent.keyDown(window, { key: 'Y', ctrlKey: true, shiftKey: true });
+    const textarea = screen.getByPlaceholderText(
+      /지금까지의 대화나 첨부한 PDF/,
+    ) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(textarea);
+
+    // Start first request
+    fireEvent.change(textarea, { target: { value: '첫 질문' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stop-generation-btn')).toBeTruthy();
+    });
+
+    // While streaming, textarea remains enabled so user can type a follow-up draft
+    expect(textarea.disabled).toBe(false);
+    fireEvent.change(textarea, { target: { value: '다음 질문 초안' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    // Draft is preserved and no concurrent second stream call was made
+    expect(textarea.value).toBe('다음 질문 초안');
+    expect(mockStream).toHaveBeenCalledTimes(1);
+
+    // Finish first stream, then submit the composed draft
+    resolveFirstStream('첫 번째 응답 완료');
+    await waitFor(() => {
+      expect(screen.queryByTestId('stop-generation-btn')).toBeNull();
+    });
+
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+    await waitFor(() => {
+      expect(mockStream).toHaveBeenCalledTimes(2);
+    });
+    expect(mockStream.mock.calls[1]![0].prompt).toBe('다음 질문 초안');
+  });
+
+  it('auto-focuses composer on entering immersive mode and copies latest response via Ctrl+Shift+C', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+    mockStream.mockImplementationOnce(async ({ onDelta }) => {
+      onDelta('최신 AI 답변 본문입니다.');
+      return '최신 AI 답변 본문입니다.';
+    });
+
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='몰입 포커스 및 단축키 복사 테스트'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const textarea = screen.getByPlaceholderText(
+      /지금까지의 대화나 첨부한 PDF/,
+    ) as HTMLTextAreaElement;
+
+    // Entering immersive mode auto-focuses the composer
+    fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
+    expect(document.activeElement).toBe(textarea);
+
+    // Send a prompt to get an assistant response
+    fireEvent.change(textarea, { target: { value: '질문입니다' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+
+    await waitFor(() => {
+      expect(screen.getByText('최신 AI 답변 본문입니다.')).toBeTruthy();
+      expect(screen.queryByTestId('streaming-cursor')).toBeNull();
+      expect(screen.getByText('📋 복사')).toBeTruthy();
+    });
+
+    // Ctrl+Shift+C copies the latest assistant response
+    fireEvent.keyDown(window, { key: 'C', ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(writeTextMock).toHaveBeenCalledWith('최신 AI 답변 본문입니다.');
+      expect(screen.getByText('✓ 복사됨')).toBeTruthy();
+    });
+  });
+
+  it('keeps account controls out of the immersive reading area until tools are opened', () => {
+    render(
+      <OnlyChatMiniPanel
+        manuscriptTitle='몰입 대화'
+        manuscriptBody='본문'
+        onApplyRevision={vi.fn()}
+      />,
+    );
+
+    const accountTitle = '클릭하여 AI Router 로그인 및 계정 연동 상태 관리';
+    expect(screen.getByTitle(accountTitle)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /몰입 모드/ }));
+    expect(screen.queryByTitle(accountTitle)).toBeNull();
+    expect(screen.getByRole('button', { name: '과거 대화 목록 열기' })).toBeTruthy();
+    fireEvent.click(screen.getByTitle('원고 연동 및 빠른 도구 표시'));
+    expect(screen.getByTitle(accountTitle)).toBeTruthy();
+    fireEvent.click(screen.getByTitle('원고 연동 및 빠른 도구 표시'));
+    expect(screen.queryByTitle(accountTitle)).toBeNull();
   });
 });

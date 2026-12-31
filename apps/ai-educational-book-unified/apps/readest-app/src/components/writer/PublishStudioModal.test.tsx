@@ -106,6 +106,21 @@ describe('PublishStudioModal', () => {
     expect(screen.getByTestId('automation-rule-status').textContent).toContain('수동 확인 필수');
   });
 
+  it('requires a new confirmation when the document changes', async () => {
+    const doc = { id: 'book-1', title: '테스트 책', body: '첫 본문' };
+    const { rerender } = render(<PublishStudioModal isOpen onClose={() => {}} doc={doc} />);
+    fireEvent.change(screen.getByLabelText(/발행 대상/i), { target: { value: 'brunch' } });
+    const submit = screen.getByRole('button', { name: /확인 후 전달/i }) as HTMLButtonElement;
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(submit.disabled).toBe(false);
+
+    rerender(<PublishStudioModal isOpen onClose={() => {}} doc={{ ...doc, body: '수정한 본문' }} />);
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(submit.disabled).toBe(false);
+  });
+
   it('hands off finished book payload to Secom Career Desk when approved contract is active', async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'probe_3f_browser_connection') {
