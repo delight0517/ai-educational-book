@@ -26,6 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Configure optional analytics
+        env:
+          MEASUREMENT_ID: ${{ vars.AIEB_GA4_MEASUREMENT_ID }}
+        run: |
+          node -e 'const fs=require("fs"); const id=process.env.MEASUREMENT_ID||""; if(id && !/^G-[A-Z0-9]+$/.test(id)) throw Error("Invalid GA4 measurement ID"); fs.writeFileSync("distribution/measurement-config.js","window.AIEB_MEASUREMENT_ID = "+JSON.stringify(id)+";")'
       - uses: actions/upload-pages-artifact@v3
         with:
           path: distribution

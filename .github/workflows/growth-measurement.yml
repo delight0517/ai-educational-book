@@ -1,0 +1,36 @@
+name: AIEB growth measurement
+on:
+  schedule:
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: aieb-growth-report
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    env:
+      GA4_PROPERTY_ID: ${{ vars.AIEB_GA4_PROPERTY_ID }}
+      GA4_SERVICE_ACCOUNT_JSON: ${{ secrets.AIEB_GA4_SERVICE_ACCOUNT_JSON }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore first measured baseline
+        run: |
+          mkdir -p growth-report
+          previous=$(gh run list --workflow growth-measurement.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$previous" ]; then
+            gh run download "$previous" --name aieb-growth-report --dir growth-report || echo "No prior report artifact"
+          fi
+      - name: Measure
+        run: node scripts/growth-report.mjs
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('growth-report/report.json') != ''
+        with:
+          name: aieb-growth-report
+          path: growth-report/
+          retention-days: 90

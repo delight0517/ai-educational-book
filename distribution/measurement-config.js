@@ -1,0 +1,1 @@
+window.AIEB_MEASUREMENT_ID = '';

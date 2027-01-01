@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>내 개발자 대시보드 | AIEB</title>
+<style>body{font:16px/1.55 system-ui,sans-serif;background:#f2f5fa;color:#17243b;max-width:900px;margin:auto;padding:20px}section{background:white;border:1px solid #dce3ef;border-radius:16px;padding:20px;margin:16px 0}button,input{font:inherit}button{padding:10px 14px;border:1px solid #a8b9d2;border-radius:10px;background:white;color:#1749a4;cursor:pointer;margin:4px}button:disabled{opacity:.5}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px;border-bottom:1px solid #dce3ef}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#1749a4}.muted{color:#526078}</style>
+<script defer src="developer.js"></script></head><body>
+<a href="../">← AIEB 소개</a><h1>내 개발자 대시보드</h1>
+<p class="muted">보고서를 이 기기에서 열어 확인합니다. 파일은 서버로 전송하거나 저장하지 않습니다. 페이지를 닫으면 불러온 데이터가 사라집니다.</p>
+<section><h2>보고서 불러오기</h2><label for="file">성장 보고서 JSON</label><p><input type="file" id="file" accept=".json,application/json"></p>
+<p class="muted">GitHub Actions의 AIEB 성장 보고서에서 report.json을 선택하세요.</p>
+<button id="clear" disabled>불러온 데이터 지우기</button><p id="status" role="status" aria-live="polite"></p></section>
+<section><h2>28일 성과</h2><p id="range">미측정</p><table><thead><tr><th>지표</th><th>값</th></tr></thead><tbody id="metrics"></tbody></table></section>
+<section><h2>국가별 조회수</h2><table><thead><tr><th>국가</th><th>조회수</th><th>활성 웹 사용자</th></tr></thead><tbody id="countries"></tbody></table><p id="threshold" class="muted"></p></section>
+<section><h2>Moasis AI 에이전트에 공유</h2>
+<p>아래 미리보기에는 선택된 집계값만 포함됩니다. 확인 후 복사해 Moasis에 붙여 넣거나 JSON 파일로 전달하세요.</p>
+<pre id="preview">보고서를 먼저 불러오세요.</pre>
+<button id="copy" disabled>요약 복사</button><button id="download" disabled>JSON 저장</button>
+<p class="muted">이 화면은 Moasis에 자동 전송하지 않습니다. 계정 정보와 원본 파일의 추가 필드는 내보내지 않습니다.</p></section>
+<section><h2>측정 설정</h2><p>GA4 연결과 검색 등록 방법은 <a href="https://github.com/delight0517/ai-educational-book/blob/main/docs-growth-setup.md">설정 안내</a>에서 확인하세요. 웹 활성 사용자와 설치 후 앱 사용자는 별도로 측정해야 합니다.</p></section>
+</body></html>
