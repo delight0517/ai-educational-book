@@ -17,6 +17,8 @@ type Recommendation = {
   exercise?: string;
   url?: string;
   tags?: string[];
+  readingStatus?: "want" | "reading" | "read";
+  review?: string;
 };
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -32,9 +34,40 @@ function toMarkdown(book: Recommendation) {
   ].filter(Boolean).join('\n');
 }
 
-export default function CreatorRecommendations({disabled, onInsert}: {
+function ReadingControls({book, onSaved, onQuiz}: {
+  book:Recommendation; onSaved:(book:Recommendation)=>void; onQuiz:(book:Recommendation)=>Promise<void>;
+}) {
+  const [status,setStatus]=useState(book.readingStatus || 'want');
+  const [review,setReview]=useState(book.review || '');
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  async function save() {
+    setBusy(true);
+    try {
+      const result=await invoke<Recommendation>('aieb_book_reading_update',{id:book.id,status,review});
+      onSaved(result);setMessage('읽기 기록을 저장했습니다.');
+    } catch(e) {setMessage('저장 실패 · '+String(e));}
+    finally {setBusy(false);}
+  }
+  return <div className="mt-2 space-y-2">
+    <label className="flex items-center gap-2 text-sm">읽기 상태
+      <select className="select select-sm select-bordered" value={status} onChange={e=>setStatus(e.target.value as typeof status)}>
+        <option value="want">읽고 싶은 책</option><option value="reading">읽는 중</option><option value="read">읽은 책</option>
+      </select>
+    </label>
+    {status==='read' && <textarea className="textarea textarea-bordered w-full" value={review}
+      placeholder="독후감 · 기억에 남은 점, 아쉬운 점, 적용할 점" onChange={e=>setReview(e.target.value)} />}
+    <button type="button" className="btn btn-sm" disabled={busy} onClick={()=>void save()}>읽기 기록 저장</button>
+    <button type="button" className="btn btn-sm" disabled={busy || book.readingStatus!=='read' || !book.review?.trim() || status!=='read' || review!==book.review}
+      onClick={()=>void onQuiz(book).catch(e=>setMessage('복습 열기 실패 · '+String(e)))}>독후감으로 복습 퀴즈</button>
+    {message && <p role="status" className="text-sm">{message}</p>}
+  </div>;
+}
+
+export default function CreatorRecommendations({disabled, onInsert, onQuiz}: {
   disabled?: boolean;
   onInsert: (section: string) => void;
+  onQuiz: (book:Recommendation) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [books, setBooks] = useState<Recommendation[]>([]);
@@ -125,6 +158,7 @@ export default function CreatorRecommendations({disabled, onInsert}: {
             {b.exercise && <p className="text-sm">적용 과제 · {b.exercise}</p>}
             <p className="text-xs opacity-70">{b.tags?.join(' · ')}</p>
             {b.url && /^https:\/\//i.test(b.url) && <a className="link text-sm" href={b.url} target="_blank" rel="noopener noreferrer">도서 정보</a>}
+            <ReadingControls book={b} onSaved={updated=>setBooks(prev=>prev.map(item=>item.id===updated.id?updated:item))} onQuiz={onQuiz} />
             <button type="button" className="btn btn-sm ml-2" disabled={disabled} onClick={()=>{
               onInsert(toMarkdown(b));
               setMessage('현재 원고에 추천 메모를 추가했습니다.');
