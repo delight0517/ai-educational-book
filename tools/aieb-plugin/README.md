@@ -25,3 +25,19 @@ claude mcp add aieb -- node "C:\Users\delig\Desktop\app dev\ai-educational-book\
 2. 토큰이 없으면 `outbox/`에 pending으로 저장(표시 없음). AI 세션이 `aieb_list_outbox` → `for_ai_notes_upsert`("AIEB" 노트의 `section` 추가) → `aieb_confirm_delivery` 순서로 전달하면 앱이 표시를 적용한다.
 
 테스트: `node --test test/plugin.test.mjs`
+
+
+## 추천 책장
+AI는 사용자가 추천 저장을 요청하면 `aieb_save_book_recommendation`에
+title, author, reason, url(HTTPS), exercise, tags를 전달합니다.
+같은 제목과 저자는 기존 추천을 갱신합니다. 책 본문과 개인 원고는 저장하지 않습니다.
+`aieb_list_book_recommendations`는 query와 limit으로 검색합니다.
+
+기록은 `ai_export/creator-recommendations/`에 저장됩니다.
+AIEB 데스크톱 작성기의 ‘플러그인 추천 책장’에서 새로고침하고
+원하는 추천만 원고에 넣을 수 있습니다. 웹 브라우저만으로는 로컬 플러그인 파일에 접근할 수 없습니다.
+플러그인과 앱은 같은 사용자 데이터 폴더를 사용해야 합니다.
+기본 경로가 다르면 플러그인의 `AIEB_EXPORT_DIR`를 앱의 `ai_export`로 지정하세요.
+
+윤서 PD의 만화 5권은 `aieb_add_creator_reading_list`로 한 번에 저장할 수 있습니다.
+반복 실행하면 같은 책의 추천 메모를 갱신합니다.
