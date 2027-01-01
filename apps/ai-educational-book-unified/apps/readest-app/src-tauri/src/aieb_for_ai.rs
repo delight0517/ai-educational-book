@@ -433,3 +433,55 @@ mod tests {
         assert!(!safe_id(""));
     }
 }
+
+/// Read only the recommendation records written by the AIEB MCP plugin.
+fn read_creator_recommendations(dir: &Path) -> Result<Vec<Value>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let mut records = Vec::new();
+    for entry in entries.flatten().take(1000) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(hex) = name.strip_prefix("rec-").and_then(|s| s.strip_suffix(".json")) else { continue };
+        if hex.len() != 24 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > 32768 { continue; }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
+        if record.get("schema").and_then(|v| v.as_str()) == Some("aieb.creator-recommendation.v1")
+            && record.get("id").and_then(|v| v.as_str()) == Some(format!("rec-{hex}").as_str())
+            && record.get("title").and_then(|v| v.as_str()).is_some()
+        {
+            records.push(record);
+        }
+    }
+    records.sort_by(|a, b| b.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("")
+        .cmp(a.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("")));
+    records.truncate(200);
+    Ok(records)
+}
+
+#[tauri::command]
+pub async fn aieb_creator_recommendations_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    read_creator_recommendations(&export_dir(&app)?.join("creator-recommendations"))
+}
+
+#[cfg(test)]
+mod recommendation_tests {
+    use super::*;
+    #[test]
+    fn ignores_invalid_recommendation_files() {
+        let dir = std::env::temp_dir().join(format!("aieb-rec-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "rec-0123456789abcdef01234567";
+        std::fs::write(dir.join(format!("{id}.json")), json!({
+            "schema":"aieb.creator-recommendation.v1","id":id,"title":"바쿠만","updatedAt":"2027"
+        }).to_string()).unwrap();
+        std::fs::write(dir.join("bad.json"), "{}").unwrap();
+        assert_eq!(read_creator_recommendations(&dir).unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
