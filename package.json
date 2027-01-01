@@ -1,0 +1,8 @@
+{
+  "name": "aieb-connection-tools",
+  "private": true,
+  "scripts": {
+    "verify:live-readonly": "node tools/aieb-plugin/verify-live-readonly.mjs",
+    "test:connections": "node --test tools/aieb-plugin/*.test.mjs"
+  }
+}
