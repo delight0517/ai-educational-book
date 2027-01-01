@@ -41,6 +41,7 @@ import CollabBookMode from '@/components/writer/CollabBookMode';
 import RecallStudioMode from '@/components/writer/RecallStudioMode';
 import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
 import TodoTransferBar from '@/components/writer/TodoTransferBar';
+import CreatorRecommendations from '@/components/writer/CreatorRecommendations';
 import BlueCloudLoginModal, {
   isDeveloperBlueCloudSession,
   type BlueCloudSession,
@@ -1834,6 +1835,13 @@ export default function WriterPage() {
                 ← 서재로
               </button>
               <h1 className='me-1 text-base font-bold tracking-tight md:text-lg'>내 책 원고</h1>
+              <button
+                type='button'
+                className='btn btn-sm btn-outline'
+                onClick={() => void navigateAfterSave('/creator-studio')}
+              >
+                윤서 PD 기획실
+              </button>
               <button type='button' className='btn btn-sm btn-outline sm:hidden' onClick={() => setIsDriveModalOpen(true)} aria-label='Google Drive 동기화'>
                 <CloudSyncIcon size={15} /> 동기화
               </button>
@@ -3106,15 +3114,13 @@ export default function WriterPage() {
                 <RecallStudioMode
                   activeNote={{
                     id: activeDocument.id,
-                    title: titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title || '제목 없는 노트'),
-                    body: bodyTextareaRef.current?.value ?? liveBodyRef.current,
+                    title: activeDocument.title || '제목 없는 노트',
+                    body: activeDocument.body,
                   }}
                   allNotes={(workspace?.documents || []).map((doc) => ({
                     id: doc.id,
                     title: doc.title || '제목 없는 노트',
-                    body: doc.id === activeDocument.id
-                      ? (bodyTextareaRef.current?.value ?? liveBodyRef.current)
-                      : doc.body,
+                    body: doc.body,
                   }))}
                   onAppendToActiveNote={(addition) => {
                     const cur = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
@@ -3204,6 +3210,40 @@ export default function WriterPage() {
                           bodyTextareaRef.current.value = compactImageTokens(nextMd);
                         }
                         commitBodyChange(nextMd);
+                      }}
+                    />
+
+                    <CreatorRecommendations
+                      onQuiz={async (book) => {
+                        if (!(await flushSave())) throw new Error('현재 원고를 먼저 저장해 주세요.');
+                        const current = workspaceRef.current;
+                        if (!current || !book.review?.trim()) throw new Error('저장된 독후감이 필요합니다.');
+                        const marker = '<!-- aieb-reading:' + book.id + ' -->';
+                        const end = '<!-- /aieb-reading:' + book.id + ' -->';
+                        const section = marker + '\n## 내 독후감\n' + book.review +
+                          '\n\n## 복습 질문\n- 기억나는 핵심 내용을 내 말로 설명해 보세요.\n- 주인공의 목표와 갈등은 무엇이었나요?\n- 내 작업에 적용할 점은 무엇인가요?\n' + end;
+                        const existing = current.documents.find(d => d.body.includes(marker) && d.body.includes(end));
+                        let next: BookWorkspace;
+                        if (existing) {
+                          const start = existing.body.indexOf(marker);
+                          const stop = existing.body.indexOf(end, start) + end.length;
+                          if (stop < start + marker.length) throw new Error('복습 원고의 표시를 확인하세요.');
+                          const body = existing.body.slice(0,start) + section + existing.body.slice(stop);
+                          next = {...updateBookDocument(current, existing.id, {body}), activeId:existing.id};
+                        } else {
+                          next = importBookMarkdownDocument(current, null, book.title + ' 독후감.md',
+                            '# ' + book.title + ' 독후감\n\n' + section);
+                        }
+                        await saveBookWorkspace(next);
+                        installWorkspace(next);
+                        setViewMode('recall');
+                      }}
+                      disabled={sharedNoteSession?.docId === activeDocument.id && sharedNoteSession.permission === 'read'}
+                      onInsert={(section) => {
+                        const next = (liveBodyRef.current || '').trimEnd() + '\n\n' + section + '\n';
+                        liveBodyRef.current = next;
+                        setLiveBody(next);
+                        commitBodyChange(next);
                       }}
                     />
 

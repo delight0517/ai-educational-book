@@ -433,3 +433,127 @@ mod tests {
         assert!(!safe_id(""));
     }
 }
+
+/// Read only the recommendation records written by the AIEB MCP plugin.
+fn read_creator_recommendations(dir: &Path) -> Result<Vec<Value>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let mut records = Vec::new();
+    for entry in entries.flatten().take(1000) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(hex) = name.strip_prefix("rec-").and_then(|s| s.strip_suffix(".json")) else { continue };
+        if hex.len() != 24 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > 32768 { continue; }
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
+        if record.get("schema").and_then(|v| v.as_str()) == Some("aieb.creator-recommendation.v1")
+            && record.get("id").and_then(|v| v.as_str()) == Some(format!("rec-{hex}").as_str())
+            && record.get("title").and_then(|v| v.as_str()).is_some()
+        {
+            records.push(record);
+        }
+    }
+    records.sort_by(|a, b| b.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("")
+        .cmp(a.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("")));
+    records.truncate(200);
+    Ok(records)
+}
+
+#[tauri::command]
+pub async fn aieb_creator_recommendations_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    read_creator_recommendations(&export_dir(&app)?.join("creator-recommendations"))
+}
+
+#[cfg(test)]
+mod recommendation_tests {
+    use super::*;
+    #[test]
+    fn ignores_invalid_recommendation_files() {
+        let dir = std::env::temp_dir().join(format!("aieb-rec-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "rec-0123456789abcdef01234567";
+        std::fs::write(dir.join(format!("{id}.json")), json!({
+            "schema":"aieb.creator-recommendation.v1","id":id,"title":"바쿠만","updatedAt":"2027"
+        }).to_string()).unwrap();
+        std::fs::write(dir.join("bad.json"), "{}").unwrap();
+        assert_eq!(read_creator_recommendations(&dir).unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+fn load_reader_profile(app: &AppHandle) -> Result<Value, String> {
+    let file = export_dir(app)?.join("reader-profile.json");
+    if !file.exists() {
+        return Ok(json!({"schema":"aieb.reader-profile.v1","feedbacks":[]}));
+    }
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let profile: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if profile.get("schema").and_then(|v| v.as_str()) != Some("aieb.reader-profile.v1")
+        || !profile.get("feedbacks").map(|v| v.is_array()).unwrap_or(false) {
+        return Err("지원하지 않는 독서 프로필입니다.".into());
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+pub async fn aieb_reader_profile_get(app: AppHandle) -> Result<Value, String> {
+    load_reader_profile(&app)
+}
+
+#[tauri::command]
+pub async fn aieb_reader_feedback_save(app: AppHandle, feedback: Value) -> Result<Value, String> {
+    let review: String = feedback.get("review").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(4000).collect();
+    if review.is_empty() { return Err("후기를 입력하세요.".into()); }
+    let titles: Vec<String> = feedback.get("titles").and_then(|v| v.as_array()).into_iter().flatten()
+        .filter_map(|v| v.as_str()).map(|s| s.trim().chars().take(160).collect::<String>())
+        .filter(|s| !s.is_empty()).take(30).collect();
+    let mut weights = serde_json::Map::new();
+    for key in ["goal","conflict","antagonist","mystery","stakes","learning"] {
+        if let Some(n) = feedback.get("weights").and_then(|w| w.get(key)).and_then(|v| v.as_f64()) {
+            if n.is_finite() { weights.insert(key.into(), json!(n.clamp(-2.0, 2.0))); }
+        }
+    }
+    if weights.is_empty() { return Err("추천 기준을 하나 이상 선택하세요.".into()); }
+    let id = feedback.get("id").and_then(|v| v.as_str()).filter(|s| safe_id(s))
+        .map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let record = json!({"id":id,"titles":titles,"review":review,"weights":weights,
+        "updatedAt":iso_from_ms(now_ms())});
+    let mut profile = load_reader_profile(&app)?;
+    let rows = profile["feedbacks"].as_array_mut().ok_or("잘못된 프로필입니다.")?;
+    rows.retain(|v| v.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    rows.push(record);
+    if rows.len() > 200 { rows.drain(0..rows.len()-200); }
+    write_atomic(&export_dir(&app)?.join("reader-profile.json"),
+        &serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?)?;
+    Ok(json!({"ok":true,"id":id}))
+}
+
+#[tauri::command]
+pub async fn aieb_book_reading_update(app: AppHandle, id: String, status: String, review: Option<String>) -> Result<Value, String> {
+    let hex = id.strip_prefix("rec-").unwrap_or("");
+    if hex.len() != 24 || !hex.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        || !["want","reading","read"].contains(&status.as_str()) {
+        return Err("추천 ID 또는 읽기 상태가 올바르지 않습니다.".into());
+    }
+    let file = sub_dir(&app, "creator-recommendations")?.join(format!("{id}.json"));
+    let raw = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let mut book: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if book.get("schema").and_then(|v| v.as_str()) != Some("aieb.creator-recommendation.v1")
+        || book.get("id").and_then(|v| v.as_str()) != Some(id.as_str()) {
+        return Err("추천 기록이 올바르지 않습니다.".into());
+    }
+    book["readingStatus"] = json!(status);
+    let now = iso_from_ms(now_ms());
+    if let Some(text) = review {
+        book["review"] = json!(text.trim().chars().take(8000).collect::<String>());
+        book["reviewUpdatedAt"] = json!(now);
+    }
+    book["updatedAt"] = json!(now);
+    write_atomic(&file, &serde_json::to_string_pretty(&book).map_err(|e| e.to_string())?)?;
+    Ok(book)
+}
