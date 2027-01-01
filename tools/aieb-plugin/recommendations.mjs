@@ -25,6 +25,9 @@ export function saveRecommendation(dir, input = {}) {
     schema:'aieb.creator-recommendation.v1', id, title, author, reason, url,
     exercise:clean(input.exercise, 1200),
     tags:(Array.isArray(input.tags) ? input.tags : []).map(v=>clean(v, 40)).filter(Boolean).slice(0, 8),
+    readingStatus: ['want','reading','read'].includes(previous?.readingStatus) ? previous.readingStatus : 'want',
+    review: typeof previous?.review === 'string' ? previous.review : '',
+    reviewUpdatedAt:previous?.reviewUpdatedAt || null,
     createdAt:previous?.createdAt || now, updatedAt:now
   };
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';
@@ -46,4 +49,20 @@ export function listRecommendations(dir, {query, limit = 30} = {}) {
     .sort((a,b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .slice(0, Math.max(1, Math.min(200, Math.floor(Number(limit) || 30))));
   return {count:recommendations.length, recommendations};
+}
+
+export function updateBookReading(dir, {id, status, review} = {}) {
+  if (!/^rec-[a-f0-9]{24}$/.test(String(id || ''))) throw Error('올바른 추천 ID가 필요합니다.');
+  if (!['want','reading','read'].includes(status)) throw Error('읽기 상태가 올바르지 않습니다.');
+  if (review !== undefined && typeof review !== 'string') throw Error('후기는 문자열이어야 합니다.');
+  const file=path.join(dir,'creator-recommendations',id+'.json');
+  const book=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(book.schema!=='aieb.creator-recommendation.v1'||book.id!==id) throw Error('추천 기록이 올바르지 않습니다.');
+  book.readingStatus=status;
+  if(review!==undefined) {book.review=review.trim().slice(0,8000);book.reviewUpdatedAt=new Date().toISOString();}
+  book.updatedAt=new Date().toISOString();
+  const tmp=file+'.'+crypto.randomUUID()+'.tmp';
+  try{fs.writeFileSync(tmp,JSON.stringify(book,null,2),{mode:0o600});fs.renameSync(tmp,file);}
+  finally{try{fs.unlinkSync(tmp)}catch{}}
+  return book;
 }
