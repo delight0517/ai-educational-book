@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {saveRecommendation, listRecommendations} from './recommendations.mjs';
+import {saveRecommendation, listRecommendations, updateBookReading} from './recommendations.mjs';
 import {addCreatorReadingList} from './creator-reading-list.mjs';
 
 export const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -216,7 +216,74 @@ export function recommendManga(dir,{limit=5,exclude=[]}={}) {
     note:'점수는 서사 요소에 대한 편집상 추정이며 취향에 따라 달라집니다.'};
 }
 
+
+export const DIMENSIONS = ['goal','conflict','antagonist','mystery','stakes','learning'];
+const clean = (v,n) => typeof v === 'string' ? v.trim().slice(0,n) : '';
+const aliases = {'은슈조':'은수저','은수조':'은수저'};
+export function normalizeTitle(v) {
+  const s = clean(v,160).normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+  return aliases[s] || s;
+}
+export function readProfile(dir) {
+  const file=path.join(dir,'reader-profile.json');
+  if (!fs.existsSync(file)) return {schema:'aieb.reader-profile.v1',feedbacks:[]};
+  const p=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(p.schema!=='aieb.reader-profile.v1'||!Array.isArray(p.feedbacks)) throw Error('지원하지 않는 독서 프로필입니다.');
+  return p;
+}
+export function saveFeedback(dir, input={}) {
+  const titles=(Array.isArray(input.titles)?input.titles:[]).map(t=>clean(t,160)).filter(Boolean).slice(0,30);
+  const review=clean(input.review,4000);
+  if(!review) throw Error('review가 필요합니다.');
+  const weights={};
+  for(const d of DIMENSIONS) {
+    const n=input.weights?.[d];
+    if(typeof n==='number' && Number.isFinite(n)) weights[d]=Math.max(-2,Math.min(2,n));
+  }
+  if(!Object.keys(weights).length) throw Error('추천에 적용할 weights를 지정하세요.');
+  const id=clean(input.id,80)||crypto.randomUUID();
+  if(!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw Error('잘못된 후기 ID입니다.');
+  const profile=readProfile(dir);
+  const rec={id,titles,review,weights,updatedAt:new Date().toISOString()};
+  profile.feedbacks=profile.feedbacks.filter(f=>f.id!==id).concat(rec).slice(-200);
+  fs.mkdirSync(dir,{recursive:true});
+  const target=path.join(dir,'reader-profile.json'), tmp=target+'.'+crypto.randomUUID()+'.tmp';
+  try {fs.writeFileSync(tmp,JSON.stringify(profile,null,2),{mode:0o600});fs.renameSync(tmp,target);}
+  finally {try{fs.unlinkSync(tmp)}catch{}}
+  return {ok:true,id,feedbackCount:profile.feedbacks.length};
+}
+
+// Editorial estimates on a 0–3 scale. They are subjective and can be revised.
+export const CATALOG = [
+  {title:'강철의 연금술사',author:'아라카와 히로무',url:'https://m.yes24.com/goods/detail/1383126',scores:[3,3,3,2,3,3],why:'몸을 되찾으려는 목표와 국가의 음모가 연결되고, 힘의 대가를 묻습니다.',caution:'초반에는 에피소드형 사건도 있습니다.'},
+  {title:'데스 노트',author:'오바 츠구미·오바타 타케시',url:'https://www.yes24.com/Product/Goods/3012758',scores:[3,3,3,3,3,1],why:'라이토와 L의 목표가 충돌하며 규칙과 추리가 다음 선택을 만듭니다.',caution:'도덕적 판단이 모호하고 대화·두뇌 싸움의 비중이 큽니다.'},
+  {title:'약속의 네버랜드',author:'시라이 카이우·데미즈 포스카',url:'https://www.yes24.com/product/goods/51342163',scores:[3,3,3,3,3,2],why:'고아원에서 탈출하려는 아이들과 이를 막는 상대의 전략이 맞붙습니다.',caution:'초반 탈출 이후에는 전개 방식이 달라집니다.'},
+  {title:'진격의 거인',author:'이사야마 하지메',url:'https://www.yes24.com/product/goods/8938578',scores:[3,3,3,3,3,2],why:'생존 목표와 세계의 비밀이 결합되며 적대 관계가 복잡해집니다.',caution:'잔혹한 장면과 전쟁 묘사가 많습니다.'},
+  {title:'20세기 소년',author:'우라사와 나오키',url:'https://m.yes24.com/goods/detail/67346069',scores:[3,3,3,3,3,2],why:'과거의 기억과 현재의 사건을 연결하며 정체불명의 적을 추적합니다.',caution:'인물과 시간대가 많아 전개가 느리게 느껴질 수 있습니다.'},
+];
+export function recommendManga(dir,{limit=5,exclude=[]}={}) {
+  const profile=readProfile(dir);
+  const weights=Object.fromEntries(DIMENSIONS.map(d=>[d,0]));
+  const seen=new Set((Array.isArray(exclude)?exclude:[]).map(normalizeTitle));
+  for(const f of profile.feedbacks) {
+    for(const t of f.titles||[]) seen.add(normalizeTitle(t));
+    for(const d of DIMENSIONS) if(Number.isFinite(f.weights?.[d])) weights[d]+=Math.max(-2,Math.min(2,f.weights[d]));
+  }
+  for(const d of DIMENSIONS) weights[d]=Math.max(-4,Math.min(4,weights[d]));
+  const recommendations=CATALOG.filter(b=>!seen.has(normalizeTitle(b.title)))
+    .map(b=>({...b,score:b.scores.reduce((s,v,i)=>s+v*(1+weights[DIMENSIONS[i]]),0)}))
+    .sort((a,b)=>b.score-a.score).slice(0,Math.max(1,Math.min(20,Math.floor(Number(limit)||5))));
+  return {feedbackCount:profile.feedbacks.length,weights,recommendations,
+    note:'점수는 서사 요소에 대한 편집상 추정이며 취향에 따라 달라집니다.'};
+}
+
 export const TOOLS = [
+  {
+    name:'aieb_update_book_reading',
+    description:'추천 도서를 읽고 싶은 책, 읽는 중, 읽음으로 표시하고 개인 독후감을 저장합니다.',
+    inputSchema:{type:'object',properties:{id:{type:'string'},status:{type:'string',enum:['want','reading','read']},review:{type:'string'}},required:['id','status']},
+    run:(dir,a)=>updateBookReading(dir,a)
+  },
   {
     name:'aieb_save_reading_feedback',
     description:'사용자가 제공한 개인 독서 후기를 로컬에 저장합니다. 작품별 평가를 추정하지 말고 명시된 취향을 weights에 -2~2로 지정하세요.',
