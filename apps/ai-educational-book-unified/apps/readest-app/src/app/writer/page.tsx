@@ -41,6 +41,7 @@ import CollabBookMode from '@/components/writer/CollabBookMode';
 import RecallStudioMode from '@/components/writer/RecallStudioMode';
 import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
 import TodoTransferBar from '@/components/writer/TodoTransferBar';
+import CreatorRecommendations from '@/components/writer/CreatorRecommendations';
 import BlueCloudLoginModal, {
   isDeveloperBlueCloudSession,
   type BlueCloudSession,
@@ -3211,6 +3212,16 @@ export default function WriterPage() {
                           bodyTextareaRef.current.value = compactImageTokens(nextMd);
                         }
                         commitBodyChange(nextMd);
+                      }}
+                    />
+
+                    <CreatorRecommendations
+                      disabled={sharedNoteSession?.docId === activeDocument.id && sharedNoteSession.permission === 'read'}
+                      onInsert={(section) => {
+                        const next = (liveBodyRef.current || '').trimEnd() + '\n\n' + section + '\n';
+                        liveBodyRef.current = next;
+                        setLiveBody(next);
+                        commitBodyChange(next);
                       }}
                     />
 
