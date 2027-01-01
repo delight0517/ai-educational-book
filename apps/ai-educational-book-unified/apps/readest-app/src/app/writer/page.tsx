@@ -3114,15 +3114,13 @@ export default function WriterPage() {
                 <RecallStudioMode
                   activeNote={{
                     id: activeDocument.id,
-                    title: titleInputRef.current?.value ?? (liveTitleRef.current || activeDocument.title || '제목 없는 노트'),
-                    body: bodyTextareaRef.current?.value ?? liveBodyRef.current,
+                    title: activeDocument.title || '제목 없는 노트',
+                    body: activeDocument.body,
                   }}
                   allNotes={(workspace?.documents || []).map((doc) => ({
                     id: doc.id,
                     title: doc.title || '제목 없는 노트',
-                    body: doc.id === activeDocument.id
-                      ? (bodyTextareaRef.current?.value ?? liveBodyRef.current)
-                      : doc.body,
+                    body: doc.body,
                   }))}
                   onAppendToActiveNote={(addition) => {
                     const cur = expandImageTokens(bodyTextareaRef.current?.value ?? liveBodyRef.current);
