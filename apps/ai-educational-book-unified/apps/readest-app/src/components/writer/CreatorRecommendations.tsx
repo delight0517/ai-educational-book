@@ -95,7 +95,7 @@ export default function CreatorRecommendations({disabled, onInsert}: {
                   try {
                     const data=JSON.parse(await file.text());
                     if (typeof data.review!=='string' || !Array.isArray(data.titles) || !data.weights) throw Error('형식 오류');
-                    setEditingId(undefined); setTitles(data.titles.filter((v:unknown)=>typeof v==='string').join(', '));
+                    setEditingId(typeof data.id==='string' && /^[A-Za-z0-9_-]{1,80}$/.test(data.id) ? data.id : undefined); setTitles(data.titles.filter((v:unknown)=>typeof v==='string').join(', '));
                     setReview(data.review); setWeights(data.weights); setMessage('후기를 불러왔습니다. 확인 후 저장하세요.');
                   } catch { setMessage('후기 JSON 형식을 확인하세요.'); }
                   e.target.value='';
