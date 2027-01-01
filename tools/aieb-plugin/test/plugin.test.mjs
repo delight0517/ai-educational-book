@@ -62,9 +62,34 @@ test('confirm_delivery flips only pending requests and validates ids', () => {
 test('mcp handler lists tools and returns tool errors as isError', () => {
   const dir = fixture();
   const list = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, dir);
-  assert.equal(list.result.tools.length, 5);
+  assert.ok(list.result.tools.some(t => t.name === 'aieb_save_book_recommendation'));
   const bad = handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'aieb_read_document', arguments: { id: 'zzz' } } }, dir);
   assert.equal(bad.result.isError, true);
   const ok = handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'aieb_list_documents', arguments: { date: '2026-12-18' } } }, dir);
   assert.match(ok.result.content[0].text, /book-1/);
+});
+
+
+test('book recommendations persist, deduplicate and validate', () => {
+  const dir = fixture();
+  const call = (name, args) => handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},dir).result;
+  const book = {title:'바쿠만',author:'오바 츠구미',reason:'연재 기획',tags:['만화'],url:'https://example.com/book'};
+  assert.equal(call('aieb_save_book_recommendation',book).isError, undefined);
+  const second = JSON.parse(call('aieb_save_book_recommendation',{...book,reason:'새 메모'}).content[0].text);
+  assert.equal(second.updated,true);
+  const list = JSON.parse(call('aieb_list_book_recommendations',{query:'바쿠만'}).content[0].text);
+  assert.equal(list.count,1);
+  assert.equal(list.recommendations[0].reason,'새 메모');
+  assert.equal(call('aieb_save_book_recommendation',{...book,url:'file:///etc/passwd'}).isError,true);
+  assert.equal(call('aieb_save_book_recommendation',{title:'x'}).isError,true);
+});
+
+test('creator reading list seeds five books without duplicates', () => {
+  const dir = fixture();
+  const call = name => handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name}},dir).result;
+  assert.equal(call('aieb_add_creator_reading_list').isError, undefined);
+  call('aieb_add_creator_reading_list');
+  const list = JSON.parse(call('aieb_list_book_recommendations').content[0].text);
+  assert.equal(list.count,5);
+  assert.ok(list.recommendations.some(b=>b.title==='바쿠만'));
 });
