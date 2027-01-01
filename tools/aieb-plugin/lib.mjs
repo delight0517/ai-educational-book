@@ -4,12 +4,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {saveRecommendation, listRecommendations} from './recommendations.mjs';
+import {addCreatorReadingList} from './creator-reading-list.mjs';
 
 export const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export function defaultExportDir(env = process.env) {
   if (env.AIEB_EXPORT_DIR) return env.AIEB_EXPORT_DIR;
-  const appData = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  const appData = process.platform === 'win32'
+    ? (env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'))
+    : process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support')
+      : (env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'));
   return path.join(appData, 'com.delight0517.ai-educational-book', 'ai_export');
 }
 
@@ -151,6 +157,31 @@ export function proposeTodo(dir, { docId, items, reason }) {
 
 export const TOOLS = [
   {
+    name:'aieb_add_creator_reading_list',
+    description:'사용자가 윤서 PD 만화 추천 목록 저장을 요청하면 다섯 권의 추천과 적용 과제를 AIEB 책장에 저장합니다. 같은 제목·저자는 갱신합니다.',
+    inputSchema:{type:'object',properties:{}},
+    run:(dir)=>addCreatorReadingList(dir)
+  },
+  {
+    name: 'aieb_save_book_recommendation',
+    description: '사용자가 저장을 요청한 책 추천을 AIEB 로컬 추천 책장에 저장합니다. 같은 제목·저자는 갱신합니다. 실제 도서 정보와 개인별 추천 이유를 사용하세요.',
+    inputSchema: {
+      type:'object',
+      properties:{
+        title:{type:'string'}, author:{type:'string'}, reason:{type:'string'},
+        url:{type:'string'}, exercise:{type:'string'}, tags:{type:'array',items:{type:'string'}}
+      },
+      required:['title','reason']
+    },
+    run:(dir,a)=>saveRecommendation(dir,a)
+  },
+  {
+    name:'aieb_list_book_recommendations',
+    description:'AIEB 로컬 추천 책장을 검색합니다. 본문 전체 없이 추천 메타데이터와 적용 과제를 반환합니다.',
+    inputSchema:{type:'object',properties:{query:{type:'string'},limit:{type:'number'}}},
+    run:(dir,a)=>listRecommendations(dir,a)
+  },
+  {
     name: 'aieb_list_documents',
     description: 'AIEB 작성기 문서 목록(읽기 전용). date=YYYY-MM-DD(생성/수정일), since/until=ISO, query=본문·제목 검색.',
     inputSchema: {
@@ -203,3 +234,4 @@ export const TOOLS = [
     run: (dir, a) => proposeTodo(dir, { docId: a.doc_id, items: a.items, reason: a.reason }),
   },
 ];
+
