@@ -46,3 +46,15 @@ MCP 없이 목록만 저장하려면 플러그인 폴더에서
 `node seed-reading-list.mjs --dry-run`으로 확인하고
 `node seed-reading-list.mjs --save`를 실행하세요.
 필요하면 AIEB_EXPORT_DIR를 AIEB 앱의 ai_export 경로로 지정하세요.
+
+## 개인 독서 후기와 추천
+\`aieb_save_reading_feedback\`은 후기, 작품명 목록, 명시된 선호 가중치를
+로컬 \`reader-profile.json\`에 저장합니다. 작품 여러 개에 대한 종합 후기는
+각 작품에 별점을 매긴 것으로 해석하지 않습니다. 같은 id를 전달하면 수정합니다.
+\`aieb_read_reader_profile\`로 확인하고 \`aieb_recommend_manga\`로 재추천하세요.
+이미 후기를 남긴 제목은 추천에서 제외됩니다.
+
+가중치 항목은 goal(목표), conflict(갈등), antagonist(적대 인물),
+mystery(수수께끼), stakes(결과의 중요성), learning(배울 점)이며 -2~2입니다.
+후기에서 명확한 기준만 반영하고 모호하면 중립으로 두세요.
+후기 원문은 개인 데이터입니다. 공개 저장소에 올리지 마세요.
