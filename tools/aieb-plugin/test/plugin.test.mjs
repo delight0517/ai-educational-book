@@ -108,3 +108,14 @@ test('reading feedback persists and changes recommendations', () => {
   assert.equal(JSON.parse(call('aieb_read_reader_profile').content[0].text).feedbacks.length,1);
   assert.equal(call('aieb_save_reading_feedback',{review:'x',weights:{}}).isError,true);
 });
+
+test('reading state and review survive recommendation refresh',()=>{
+  const dir=fixture();
+  const call=(name,args)=>handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},dir).result;
+  const saved=JSON.parse(call('aieb_save_book_recommendation',{title:'테스트',reason:'추천'}).content[0].text);
+  assert.equal(call('aieb_update_book_reading',{id:saved.id,status:'read',review:'내 독후감'}).isError,undefined);
+  call('aieb_save_book_recommendation',{title:'테스트',reason:'갱신'});
+  const books=JSON.parse(call('aieb_list_book_recommendations',{}).content[0].text).recommendations;
+  assert.equal(books[0].readingStatus,'read');assert.equal(books[0].review,'내 독후감');
+  assert.equal(call('aieb_update_book_reading',{id:'../x',status:'read'}).isError,true);
+});
