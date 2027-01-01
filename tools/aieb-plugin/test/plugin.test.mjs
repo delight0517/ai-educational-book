@@ -93,3 +93,18 @@ test('creator reading list seeds five books without duplicates', () => {
   assert.equal(list.count,5);
   assert.ok(list.recommendations.some(b=>b.title==='바쿠만'));
 });
+
+test('reading feedback persists and changes recommendations', () => {
+  const dir=fixture();
+  const call=(name,args={})=>handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},dir).result;
+  const save=call('aieb_save_reading_feedback',{id:'review-1',titles:['바쿠만','은슈조'],review:'목표와 적대가 뚜렷한 편 선호',weights:{goal:2,antagonist:2,conflict:2}});
+  assert.equal(save.isError,undefined);
+  const profile=JSON.parse(call('aieb_read_reader_profile').content[0].text);
+  assert.equal(profile.feedbacks.length,1);
+  const rec=JSON.parse(call('aieb_recommend_manga').content[0].text);
+  assert.equal(rec.weights.antagonist,2);
+  assert.ok(rec.recommendations.length>0);
+  call('aieb_save_reading_feedback',{id:'review-1',titles:['바쿠만'],review:'수정',weights:{mystery:1}});
+  assert.equal(JSON.parse(call('aieb_read_reader_profile').content[0].text).feedbacks.length,1);
+  assert.equal(call('aieb_save_reading_feedback',{review:'x',weights:{}}).isError,true);
+});
