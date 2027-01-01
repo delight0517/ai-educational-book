@@ -816,6 +816,7 @@ pub fn run() {
             library_manager::get_ai_router_github_status,
             library_manager::publish_note_to_github_via_router,
             library_manager::open_ai_router_dashboard,
+            aieb_for_ai::aieb_creator_recommendations_list,
             aieb_for_ai::aieb_export_documents,
             aieb_for_ai::for_ai_transfer_todo,
             aieb_for_ai::aieb_outbox_list,
