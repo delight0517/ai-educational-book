@@ -532,3 +532,28 @@ pub async fn aieb_reader_feedback_save(app: AppHandle, feedback: Value) -> Resul
         &serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?)?;
     Ok(json!({"ok":true,"id":id}))
 }
+
+#[tauri::command]
+pub async fn aieb_book_reading_update(app: AppHandle, id: String, status: String, review: Option<String>) -> Result<Value, String> {
+    let hex = id.strip_prefix("rec-").unwrap_or("");
+    if hex.len() != 24 || !hex.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        || !["want","reading","read"].contains(&status.as_str()) {
+        return Err("추천 ID 또는 읽기 상태가 올바르지 않습니다.".into());
+    }
+    let file = sub_dir(&app, "creator-recommendations")?.join(format!("{id}.json"));
+    let raw = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let mut book: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if book.get("schema").and_then(|v| v.as_str()) != Some("aieb.creator-recommendation.v1")
+        || book.get("id").and_then(|v| v.as_str()) != Some(id.as_str()) {
+        return Err("추천 기록이 올바르지 않습니다.".into());
+    }
+    book["readingStatus"] = json!(status);
+    let now = iso_from_ms(now_ms());
+    if let Some(text) = review {
+        book["review"] = json!(text.trim().chars().take(8000).collect::<String>());
+        book["reviewUpdatedAt"] = json!(now);
+    }
+    book["updatedAt"] = json!(now);
+    write_atomic(&file, &serde_json::to_string_pretty(&book).map_err(|e| e.to_string())?)?;
+    Ok(book)
+}
