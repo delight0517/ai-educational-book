@@ -41,3 +41,8 @@ AIEB 데스크톱 작성기의 ‘플러그인 추천 책장’에서 새로고�
 
 윤서 PD의 만화 5권은 `aieb_add_creator_reading_list`로 한 번에 저장할 수 있습니다.
 반복 실행하면 같은 책의 추천 메모를 갱신합니다.
+
+MCP 없이 목록만 저장하려면 플러그인 폴더에서
+`node seed-reading-list.mjs --dry-run`으로 확인하고
+`node seed-reading-list.mjs --save`를 실행하세요.
+필요하면 AIEB_EXPORT_DIR를 AIEB 앱의 ai_export 경로로 지정하세요.
