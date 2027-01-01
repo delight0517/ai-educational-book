@@ -119,3 +119,13 @@ test('reading state and review survive recommendation refresh',()=>{
   assert.equal(books[0].readingStatus,'read');assert.equal(books[0].review,'내 독후감');
   assert.equal(call('aieb_update_book_reading',{id:'../x',status:'read'}).isError,true);
 });
+
+test('recommended manga are added to want list',()=>{
+  const dir=fixture();
+  const call=(name,args={})=>handle({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},dir).result;
+  const rec=JSON.parse(call('aieb_recommend_manga',{limit:2}).content[0].text);
+  const books=JSON.parse(call('aieb_list_book_recommendations',{}).content[0].text).recommendations;
+  assert.equal(books.length,2);
+  assert.ok(books.every(b=>b.readingStatus==='want'));
+  assert.ok(rec.recommendations.every(b=>books.some(x=>x.id===b.id)));
+});
