@@ -1,0 +1,13 @@
+:root{color-scheme:light dark;--line:color-mix(in srgb,CanvasText 18%,transparent)}
+body{margin:0;font:16px/1.6 system-ui,"Malgun Gothic",sans-serif;background:Canvas;color:CanvasText}
+main{max-width:34rem;margin:0 auto;padding:1.25rem 1rem calc(3rem + env(safe-area-inset-bottom))}
+h1{font-size:1.5rem;margin:0}h2{font-size:1rem;margin:1.5rem 0 .25rem}
+.sub{opacity:.65;margin:.25rem 0 1rem}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:12px;padding:.6rem .9rem;min-height:44px;cursor:pointer}
+button[aria-pressed=true],button.primary{background:CanvasText;color:Canvas}
+.chips,.row{display:flex;flex-wrap:wrap;gap:.5rem}
+.card{display:block;width:100%;text-align:left;margin-top:.6rem}
+.card b{float:right;margin-left:.5rem}.card small{display:block;opacity:.65}
+textarea{box-sizing:border-box;width:100%;font:inherit;border:1px solid var(--line);border-radius:12px;padding:.75rem;margin-bottom:.5rem;background:Canvas;color:inherit}
+#prompt{font-weight:600}.more{margin-top:2rem;border-top:1px solid var(--line);padding-top:1rem}
+li{white-space:pre-wrap;margin-bottom:.5rem}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>지금 기분으로 글쓰기 · AIEB</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>지금 기분은?</h1>
+  <p class="sub">하나만 누르면 바로 쓸 거리를 드려요. 기록은 이 기기에만 남아요.</p>
+  <div id="moods" class="chips"></div>
+  <section id="cards" aria-live="polite"></section>
+  <section id="write" hidden>
+    <p id="prompt"></p>
+    <textarea id="text" rows="7" aria-label="글쓰기" placeholder="여기에 바로 쓰기"></textarea>
+    <div class="row">
+      <button id="ok" class="primary">도움 됐어</button>
+      <button id="no">별로였어</button>
+    </div>
+  </section>
+  <p id="msg" role="status"></p>
+  <section class="more">
+    <button id="spark">좋은 글·아이디어가 터졌어</button>
+    <ol id="recipe"></ol>
+    <h2>내가 쓴 것</h2>
+    <ul id="history"></ul>
+    <div class="row">
+      <button id="copy">모두 복사</button>
+      <button id="save">파일로 저장</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

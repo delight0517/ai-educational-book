@@ -1834,6 +1834,9 @@ export default function WriterPage() {
                 ← 서재로
               </button>
               <h1 className='me-1 text-base font-bold tracking-tight md:text-lg'>내 책 원고</h1>
+              <button type='button' className='btn btn-sm btn-outline' onClick={() => void navigateAfterSave('/mood-writing')}>
+                기분 글쓰기
+              </button>
               <button type='button' className='btn btn-sm btn-outline sm:hidden' onClick={() => setIsDriveModalOpen(true)} aria-label='Google Drive 동기화'>
                 <CloudSyncIcon size={15} /> 동기화
               </button>

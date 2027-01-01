@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'distribution/**'
+      - 'apps/ai-educational-book-unified/apps/readest-app/public/mood-writing/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -31,6 +32,10 @@ jobs:
           MEASUREMENT_ID: ${{ vars.AIEB_GA4_MEASUREMENT_ID }}
         run: |
           node -e 'const fs=require("fs"); const id=process.env.MEASUREMENT_ID||""; if(id && !/^G-[A-Z0-9]+$/.test(id)) throw Error("Invalid GA4 measurement ID"); fs.writeFileSync("distribution/measurement-config.js","window.AIEB_MEASUREMENT_ID = "+JSON.stringify(id)+";")'
+      - name: Include mood writing
+        run: |
+          mkdir -p distribution/mood-writing
+          cp apps/ai-educational-book-unified/apps/readest-app/public/mood-writing/{index.html,style.css,app.mjs,core.mjs,cards.mjs} distribution/mood-writing/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: distribution
