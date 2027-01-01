@@ -485,3 +485,50 @@ mod recommendation_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+fn load_reader_profile(app: &AppHandle) -> Result<Value, String> {
+    let file = export_dir(app)?.join("reader-profile.json");
+    if !file.exists() {
+        return Ok(json!({"schema":"aieb.reader-profile.v1","feedbacks":[]}));
+    }
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let profile: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if profile.get("schema").and_then(|v| v.as_str()) != Some("aieb.reader-profile.v1")
+        || !profile.get("feedbacks").map(|v| v.is_array()).unwrap_or(false) {
+        return Err("지원하지 않는 독서 프로필입니다.".into());
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+pub async fn aieb_reader_profile_get(app: AppHandle) -> Result<Value, String> {
+    load_reader_profile(&app)
+}
+
+#[tauri::command]
+pub async fn aieb_reader_feedback_save(app: AppHandle, feedback: Value) -> Result<Value, String> {
+    let review: String = feedback.get("review").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(4000).collect();
+    if review.is_empty() { return Err("후기를 입력하세요.".into()); }
+    let titles: Vec<String> = feedback.get("titles").and_then(|v| v.as_array()).into_iter().flatten()
+        .filter_map(|v| v.as_str()).map(|s| s.trim().chars().take(160).collect::<String>())
+        .filter(|s| !s.is_empty()).take(30).collect();
+    let mut weights = serde_json::Map::new();
+    for key in ["goal","conflict","antagonist","mystery","stakes","learning"] {
+        if let Some(n) = feedback.get("weights").and_then(|w| w.get(key)).and_then(|v| v.as_f64()) {
+            if n.is_finite() { weights.insert(key.into(), json!(n.clamp(-2.0, 2.0))); }
+        }
+    }
+    if weights.is_empty() { return Err("추천 기준을 하나 이상 선택하세요.".into()); }
+    let id = feedback.get("id").and_then(|v| v.as_str()).filter(|s| safe_id(s))
+        .map(str::to_string).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let record = json!({"id":id,"titles":titles,"review":review,"weights":weights,
+        "updatedAt":iso_from_ms(now_ms())});
+    let mut profile = load_reader_profile(&app)?;
+    let rows = profile["feedbacks"].as_array_mut().ok_or("잘못된 프로필입니다.")?;
+    rows.retain(|v| v.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    rows.push(record);
+    if rows.len() > 200 { rows.drain(0..rows.len()-200); }
+    write_atomic(&export_dir(&app)?.join("reader-profile.json"),
+        &serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?)?;
+    Ok(json!({"ok":true,"id":id}))
+}
