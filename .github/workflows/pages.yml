@@ -42,3 +42,27 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify published developer and language pages
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          base="${SITE_URL%/}"
+          check_page() {
+            local path="$1" marker="$2"
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --max-time 20 "$base/$path" -o /tmp/aieb-page && grep -Fq "$marker" /tmp/aieb-page; then
+                echo "Verified $path"
+                return 0
+              fi
+              sleep 10
+            done
+            echo "Published page verification failed: $path" >&2
+            return 1
+          }
+          check_page "developer/" "developer.js"
+          check_page "developer/developer.js" "sanitize"
+          for lang in ko en ja es de fr; do
+            check_page "learn/$lang/" "hreflang="
+          done
+          check_page "sitemap.xml" "learn/ja/"
