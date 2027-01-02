@@ -40,6 +40,7 @@ import AppShareModal from '@/components/share/AppShareModal';
 import CollabBookMode from '@/components/writer/CollabBookMode';
 import RecallStudioMode from '@/components/writer/RecallStudioMode';
 import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
+import AutoModeCard from '@/components/writer/AutoModeCard';
 import TodoTransferBar from '@/components/writer/TodoTransferBar';
 import BlueCloudLoginModal, {
   isDeveloperBlueCloudSession,
@@ -3082,6 +3083,16 @@ export default function WriterPage() {
                 </div>
                 <div className='text-xs opacity-75'>완독 약 {estimatedReadingMinutes}분</div>
               </div>
+
+              <AutoModeCard
+                documents={workspace?.documents ?? []}
+                activeId={activeDocument.id}
+                onOpen={(feature) => {
+                  if (feature === 'mood') void navigateAfterSave('/mood-writing');
+                  else setViewMode(feature === 'review' ? 'recall' : 'all-auto');
+                }}
+                onRevert={() => setViewMode('read')}
+              />
 
               {/* Desk Main Body */}
               {viewMode === 'all-auto' ? (
