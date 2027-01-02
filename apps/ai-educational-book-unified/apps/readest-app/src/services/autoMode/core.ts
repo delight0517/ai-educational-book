@@ -36,6 +36,9 @@ export type AutoSignals = {
   daysSinceWrite: number | null;
   hour: number;
   aiConnected: boolean;
+  /** Active minutes on the recall and quiz screens over 14 days. */
+  recallMinutes: number;
+  quizMinutes: number;
 };
 
 export type FeatureStat = {
@@ -109,6 +112,7 @@ export function buildSignals(
   records: AutoRecord[],
   aiConnected: boolean,
   now: number,
+  minutes: { recall: number; quiz: number } = { recall: 0, quiz: 0 },
 ): { signals: AutoSignals; weak: AutoRecord | null } {
   const items = latestPerItem(records);
   const weakItems = items
@@ -128,6 +132,8 @@ export function buildSignals(
         : null,
       hour: new Date(now).getHours(),
       aiConnected,
+      recallMinutes: minutes.recall,
+      quizMinutes: minutes.quiz,
     },
     weak: weakItems[0] ?? null,
   };
@@ -207,6 +213,11 @@ export function featureStats(
       }
     }
     const mean = good / (good + bad);
+    const total = signals.recallMinutes + signals.quizMinutes;
+    const minutes =
+      feature === 'review' ? signals.recallMinutes : feature === 'quiz' ? signals.quizMinutes : 0;
+    // Lean toward what this person gets absorbed in.
+    const absorbed = total >= 10 ? (0.3 * minutes) / total : 0;
     const urgency =
       feature === 'review'
         ? Math.min(signals.dueCount, 10) / 20
@@ -219,7 +230,7 @@ export function featureStats(
       trials,
       // Drop what does not help: rest it for two weeks, then try again.
       resting: trials >= 5 && mean < 0.35 && now - lastTs < 14 * DAY,
-      score: mean + 0.35 / Math.sqrt(trials + 1) + urgency,
+      score: mean + 0.35 / Math.sqrt(trials + 1) + urgency + absorbed,
       eligible: isEligible(feature, signals),
       coolingDown,
     };
@@ -263,7 +274,7 @@ export function buildAiPickPrompt(
       observations: s.trials,
     }));
   return [
-    '너는 학습 앱의 자동 모드다. 아래 숫자만 보고 지금 가장 배움이 남을 기능 하나를 고른다.',
+    '너는 학습 앱의 자동 모드다. 아래 숫자만 보고 이 사람이 몰입하면서 배움이 남을 기능 하나를 고른다.',
     'JSON만 답한다: {"feature":"후보 id","reason":"한국어 한 문장, 60자 이내"}',
     '원고를 고치거나 출간하거나 설정을 바꾸는 행동 블록은 출력하지 않는다.',
     `신호: ${JSON.stringify(signals)}`,

@@ -15,6 +15,7 @@ import {
   type AutoRecord,
   type AutoState,
 } from './core';
+import { addSeconds, pickVisible } from './immersion';
 
 const NOW = Date.parse('2027-01-02T12:00:00+09:00');
 const HOUR = 3_600_000;
@@ -111,6 +112,25 @@ describe('auto mode core', () => {
     const state = addEvent(emptyState(), { ts: NOW - HOUR, feature: 'quiz', type: 'auto' });
     expect(mayAutoOpen(state, NOW)).toBe(false);
     expect(mayAutoOpen(state, NOW + 4 * HOUR)).toBe(true);
+  });
+
+  it('leans toward the screen this person gets absorbed in', () => {
+    const due = [record()];
+    const quizFan = buildSignals([note()], 'n1', due, false, NOW, { recall: 0, quiz: 60 });
+    const stats = featureStats(emptyState(), quizFan.signals, due, NOW);
+    const plain = buildSignals([note()], 'n1', due, false, NOW);
+    const before = featureStats(emptyState(), plain.signals, due, NOW);
+    const score = (list: typeof stats) => list.find((s) => s.feature === 'quiz')!.score;
+    expect(score(stats) > score(before)).toBe(true);
+  });
+
+  it('keeps starters until enough is known, then the two most used screens', () => {
+    expect(pickVisible({}, NOW)).toEqual({ visible: ['recall', 'night'], learned: false });
+    let data = addSeconds({}, 'book', 900, NOW);
+    data = addSeconds(data, 'quiz', 1200, NOW);
+    data = addSeconds(data, 'recall', 100, NOW);
+    expect(pickVisible(data, NOW)).toEqual({ visible: ['quiz', 'book'], learned: true });
+    expect(pickVisible(data, NOW + 20 * DAY).learned).toBe(false);
   });
 
   it('sends the AI numbers only and accepts only a listed feature', () => {

@@ -23,6 +23,8 @@ import {
   type DecidedBy,
   type FeatureStat,
 } from '@/services/autoMode/core';
+import { secondsFor } from '@/services/autoMode/immersion';
+import { readImmersion } from '@/components/writer/useLightScreen';
 import {
   checkOnlyChatServiceStatus,
   requestManuscriptFeedbackStream,
@@ -51,6 +53,7 @@ interface AutoModeCardProps {
   activeId: string;
   onOpen: (feature: ScreenFeature) => void;
   onRevert: () => void;
+  onEnabledChange: (enabled: boolean) => void;
 }
 
 const readState = (): AutoState => {
@@ -95,7 +98,13 @@ const askAi = async (title: string, body: string, prompt: string): Promise<strin
   return (reply || streamed).replace(/<<<AIEB_ACTION[\s\S]*?<<<END_AIEB_ACTION>>>/g, '').trim();
 };
 
-export default function AutoModeCard({ documents, activeId, onOpen, onRevert }: AutoModeCardProps) {
+export default function AutoModeCard({
+  documents,
+  activeId,
+  onOpen,
+  onRevert,
+  onEnabledChange,
+}: AutoModeCardProps) {
   const [state, setState] = useState<AutoState>(emptyState);
   const [ready, setReady] = useState(false);
   const [decision, setDecision] = useState<Decision | null>(null);
@@ -141,12 +150,17 @@ export default function AutoModeCard({ documents, activeId, onOpen, onRevert }: 
       ]);
       const { documents: notes, activeId: current } = notesRef.current;
       const now = Date.now();
+      const immersion = readImmersion();
       const { signals, weak } = buildSignals(
         notes,
         current,
         records,
         Boolean(status?.connected),
         now,
+        {
+          recall: Math.round(secondsFor(immersion, 'recall', now) / 60),
+          quiz: Math.round(secondsFor(immersion, 'quiz', now) / 60),
+        },
       );
       const stats = featureStats(stateRef.current, signals, records, now);
       const candidates = rankCandidates(stats);
@@ -230,6 +244,12 @@ export default function AutoModeCard({ documents, activeId, onOpen, onRevert }: 
     startedOnce.current = true;
     void decideRef.current(true);
   }, [ready, documents.length]);
+
+  const enabledChange = useRef(onEnabledChange);
+  enabledChange.current = onEnabledChange;
+  useEffect(() => {
+    if (ready) enabledChange.current(state.enabled);
+  }, [ready, state.enabled]);
 
   if (!ready) return null;
 
@@ -452,7 +472,8 @@ export default function AutoModeCard({ documents, activeId, onOpen, onRevert }: 
             <>
               <p>
                 다시 볼 항목 {evidence.signals.dueCount} · 막힌 문제 {evidence.signals.weakCount} ·
-                노트 {evidence.signals.usableNotes}
+                노트 {evidence.signals.usableNotes} · 최근 14일 몰입 복기{' '}
+                {evidence.signals.recallMinutes}분, 퀴즈 {evidence.signals.quizMinutes}분
               </p>
               <ul>
                 {evidence.stats.map((s) => (
