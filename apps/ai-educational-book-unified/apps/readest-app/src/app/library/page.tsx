@@ -1,5 +1,6 @@
 'use client';
 
+import StudyPauseReminder from '@/components/StudyPauseReminder';
 import BookshelvesDialog from './components/BookshelvesDialog';
 
 import clsx from 'clsx';
@@ -2237,6 +2238,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
               paddingLeft: `${insets.left}px`,
             }}
           >
+            {!isSelectMode && <StudyPauseReminder />}
             <DropIndicator />
             <Bookshelf
               libraryBooks={libraryBooks}
