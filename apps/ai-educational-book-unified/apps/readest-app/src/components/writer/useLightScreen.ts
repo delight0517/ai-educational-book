@@ -26,12 +26,16 @@ export const readImmersion = (): Immersion => {
 export function useLightScreen(current: ImmersionKey | null, enabled: boolean) {
   const [visible, setVisible] = useState<ImmersionKey[]>([]);
   const [expanded, setExpanded] = useState(false);
+  const [density, setDensity] = useState('auto');
   const lastInput = useRef(0);
 
   // Chosen once per session so buttons do not move around while someone is working.
   useEffect(() => {
     if (enabled) setVisible(pickVisible(readImmersion(), Date.now()).visible);
-    else setExpanded(false);
+    else {
+      setExpanded(false);
+      setDensity('auto');
+    }
   }, [enabled]);
 
   useEffect(() => {
@@ -59,8 +63,18 @@ export function useLightScreen(current: ImmersionKey | null, enabled: boolean) {
     };
   }, [current, enabled]);
 
+  const ranked = Array.from(new Set<ImmersionKey>([
+    ...visible, 'recall', 'night', 'book', 'quiz',
+  ]));
+  const count = density === 'light' ? 1 : density === 'return' ? 2 : 3;
+  const choices = density === 'auto' ? visible : ranked.slice(0, count);
   return {
-    shows: (key: ImmersionKey) => !enabled || expanded || key === current || visible.includes(key),
+    density,
+    chooseDensity: (value: string) => {
+      setDensity(value);
+      setExpanded(false);
+    },
+    shows: (key: ImmersionKey) => !enabled || expanded || key === current || choices.includes(key),
     expanded,
     toggle: () => setExpanded((v) => !v),
   };

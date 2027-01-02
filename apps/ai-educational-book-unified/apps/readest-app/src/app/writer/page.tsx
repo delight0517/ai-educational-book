@@ -3067,6 +3067,19 @@ export default function WriterPage() {
                     </button>
                   )}
                   {autoModeOn && (
+                    <select
+                      aria-label='자주 쓰는 기능 표시 수'
+                      className='select select-xs w-auto'
+                      value={lightScreen.density}
+                      onChange={(e) => lightScreen.chooseDensity(e.target.value)}
+                    >
+                      <option value='auto'>자동 구성</option>
+                      <option value='light'>최소 유지 · 1개</option>
+                      <option value='return'>복귀 · 2개</option>
+                      <option value='normal'>평소 · 3개</option>
+                    </select>
+                  )}
+                  {autoModeOn && (
                     <button
                       type='button'
                       className='btn btn-xs btn-ghost border border-base-300'
