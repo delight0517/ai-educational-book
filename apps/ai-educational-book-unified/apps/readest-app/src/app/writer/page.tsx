@@ -40,6 +40,8 @@ import AppShareModal from '@/components/share/AppShareModal';
 import CollabBookMode from '@/components/writer/CollabBookMode';
 import RecallStudioMode from '@/components/writer/RecallStudioMode';
 import AllAutoRecallMinigame from '@/components/writer/AllAutoRecallMinigame';
+import AutoModeCard from '@/components/writer/AutoModeCard';
+import { useLightScreen } from '@/components/writer/useLightScreen';
 import TodoTransferBar from '@/components/writer/TodoTransferBar';
 import BlueCloudLoginModal, {
   isDeveloperBlueCloudSession,
@@ -305,6 +307,17 @@ export default function WriterPage() {
 
   // AIEB Studio Rust-backed modes: Night Star, Hand Drawing, AI Tutor, In-App Library, Ctrl +/- Zoom
   const [isNightStarOpen, setIsNightStarOpen] = useState(false);
+  const [autoModeOn, setAutoModeOn] = useState(false);
+  const lightScreen = useLightScreen(
+    isNightStarOpen
+      ? 'night'
+      : viewMode === 'book' || viewMode === 'recall'
+        ? viewMode
+        : viewMode === 'all-auto'
+          ? 'quiz'
+          : null,
+    autoModeOn,
+  );
   const [isHandDrawingOpen, setIsHandDrawingOpen] = useState(false);
   const [isAiTutorOpen, setIsAiTutorOpen] = useState(false);
   const [isInAppLibraryOpen, setIsInAppLibraryOpen] = useState(false);
@@ -2996,53 +3009,86 @@ export default function WriterPage() {
                   <div className='join border border-base-300'>
 
 
-                    <button
-                      type='button'
-                      className={`join-item btn btn-xs ${viewMode === 'book' ? 'btn-primary font-bold' : 'btn-ghost'}`}
-                      aria-pressed={viewMode === 'book'}
-                      onClick={() => setViewMode('book')}
-                    >
-                      📚 책·공동집필
-                    </button>
-                    <button
-                      type='button'
-                      className={`join-item btn btn-xs ${viewMode === 'recall' ? 'btn-primary font-bold' : 'btn-ghost'}`}
-                      aria-pressed={viewMode === 'recall'}
-                      onClick={() => setViewMode('recall')}
-                    >
-                      🧠 복기
-                    </button>
-                    <button
-                      type='button'
-                      className={`join-item btn btn-xs ${viewMode === 'all-auto' ? 'btn-warning font-bold' : 'btn-ghost'}`}
-                      aria-pressed={viewMode === 'all-auto'}
-                      onClick={() => setViewMode('all-auto')}
-                    >
-                      ⚡ 올 오토
-                    </button>
+                    {lightScreen.shows('book') && (
+                      <button
+                        type='button'
+                        className={`join-item btn btn-xs ${viewMode === 'book' ? 'btn-primary font-bold' : 'btn-ghost'}`}
+                        aria-pressed={viewMode === 'book'}
+                        onClick={() => setViewMode('book')}
+                      >
+                        📚 책·공동집필
+                      </button>
+                    )}
+                    {lightScreen.shows('recall') && (
+                      <button
+                        type='button'
+                        className={`join-item btn btn-xs ${viewMode === 'recall' ? 'btn-primary font-bold' : 'btn-ghost'}`}
+                        aria-pressed={viewMode === 'recall'}
+                        onClick={() => setViewMode('recall')}
+                      >
+                        🧠 복기
+                      </button>
+                    )}
+                    {lightScreen.shows('quiz') && (
+                      <button
+                        type='button'
+                        className={`join-item btn btn-xs ${viewMode === 'all-auto' ? 'btn-warning font-bold' : 'btn-ghost'}`}
+                        aria-pressed={viewMode === 'all-auto'}
+                        onClick={() => setViewMode('all-auto')}
+                      >
+                        ⚡ 올 오토
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type='button'
-                    onClick={() => setIsNightStarOpen(true)}
-                    className='btn btn-xs gap-1 bg-zinc-900 text-amber-200 hover:bg-black border border-amber-400/40 font-bold'
-                    title='밤하늘 별빛 집중 글쓰기 모드 (검은 화면 · 등불 집중)'
-                  >
-                    <span>🌙</span>
-                    <span>밤하늘 글쓰기</span>
-                  </button>
-                  <button
-                    type='button'
-                    onClick={() => setIsBlueCloudModalOpen(true)}
-                    className={`btn btn-xs gap-1 ${
-                      blueCloudSession
-                        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/40'
-                        : 'btn-ghost border border-base-300'
-                    }`}
-                    title='블루클라우드 공동집필 계정 로그인'
-                  >
-                    <span>☁️</span>
-                    <span>{blueCloudSession ? `@${blueCloudSession.username}` : '블루클라우드'}</span>
-                  </button>
+                  {lightScreen.shows('night') && (
+                    <button
+                      type='button'
+                      onClick={() => setIsNightStarOpen(true)}
+                      className='btn btn-xs gap-1 bg-zinc-900 text-amber-200 hover:bg-black border border-amber-400/40 font-bold'
+                      title='밤하늘 별빛 집중 글쓰기 모드 (검은 화면 · 등불 집중)'
+                    >
+                      <span>🌙</span>
+                      <span>밤하늘 글쓰기</span>
+                    </button>
+                  )}
+                  {(!autoModeOn || lightScreen.expanded || blueCloudSession) && (
+                    <button
+                      type='button'
+                      onClick={() => setIsBlueCloudModalOpen(true)}
+                      className={`btn btn-xs gap-1 ${
+                        blueCloudSession
+                          ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/40'
+                          : 'btn-ghost border border-base-300'
+                      }`}
+                      title='블루클라우드 공동집필 계정 로그인'
+                    >
+                      <span>☁️</span>
+                      <span>{blueCloudSession ? `@${blueCloudSession.username}` : '블루클라우드'}</span>
+                    </button>
+                  )}
+                  {autoModeOn && (
+                    <select
+                      aria-label='자주 쓰는 기능 표시 수'
+                      className='select select-xs w-auto'
+                      value={lightScreen.density}
+                      onChange={(e) => lightScreen.chooseDensity(e.target.value)}
+                    >
+                      <option value='auto'>자동 구성</option>
+                      <option value='light'>최소 유지 · 1개</option>
+                      <option value='return'>복귀 · 2개</option>
+                      <option value='normal'>평소 · 3개</option>
+                    </select>
+                  )}
+                  {autoModeOn && (
+                    <button
+                      type='button'
+                      className='btn btn-xs btn-ghost border border-base-300'
+                      aria-expanded={lightScreen.expanded}
+                      onClick={lightScreen.toggle}
+                    >
+                      {lightScreen.expanded ? '가볍게 보기' : '＋ 전체 기능'}
+                    </button>
+                  )}
                   {isDeveloperBlueCloudSession(blueCloudSession) && (
                     <button
                       type='button'
@@ -3082,6 +3128,17 @@ export default function WriterPage() {
                 </div>
                 <div className='text-xs opacity-75'>완독 약 {estimatedReadingMinutes}분</div>
               </div>
+
+              <AutoModeCard
+                documents={workspace?.documents ?? []}
+                activeId={activeDocument.id}
+                onOpen={(feature) => {
+                  if (feature === 'mood') void navigateAfterSave('/mood-writing');
+                  else setViewMode(feature === 'review' ? 'recall' : 'all-auto');
+                }}
+                onRevert={() => setViewMode('read')}
+                onEnabledChange={setAutoModeOn}
+              />
 
               {/* Desk Main Body */}
               {viewMode === 'all-auto' ? (
