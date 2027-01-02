@@ -149,7 +149,55 @@ export function proposeTodo(dir, { docId, items, reason }) {
   return { ok: true, proposalId: id, status: 'proposed', note: 'AIEB 앱에서 사용자가 승인하면 For AI에 기록됩니다.' };
 }
 
+/**
+ * 독서 토론 노트: AI가 요약한 결과를 책 이름·범위와 함께 Markdown 파일로 남긴다.
+ * For AI나 앱 문서는 건드리지 않고 ai_export/discussions 아래에 새 파일만 만든다.
+ */
+export function saveDiscussion(dir, { title, book, range, summary, transcript }) {
+  const clean = (s, n) => String(s ?? '').trim().slice(0, n);
+  const one = (s) => clean(s, 200).replace(/\s+/g, ' ');
+  const data = {
+    id: `talk-${crypto.randomUUID().replace(/-/g, '')}`,
+    createdAt: new Date().toISOString(),
+    title: one(title) || '독서 토론',
+    book: one(book),
+    range: one(range),
+    summary: clean(summary, 20000),
+    transcript: clean(transcript, 200000),
+  };
+  if (!data.summary && !data.transcript) throw new Error('summary나 transcript가 필요합니다.');
+  const folder = path.join(dir, 'discussions');
+  writeAtomic(path.join(folder, `${data.id}.json`), data);
+  const md = [
+    `# ${data.title}`, '', data.createdAt.slice(0, 10),
+    ...(data.book ? [`책: ${data.book}`] : []), ...(data.range ? [`범위: ${data.range}`] : []),
+    '', '## 요약', data.summary, '', '## 받아 적은 글', data.transcript, '',
+  ].join('\n');
+  fs.writeFileSync(path.join(folder, `${data.id}.md`), md, 'utf8');
+  return { ok: true, id: data.id, file: path.join(folder, `${data.id}.md`) };
+}
+
+export function listDiscussions(dir, { book } = {}) {
+  const notes = listRecords(path.join(dir, 'discussions')).filter((n) => !book || String(n.book).includes(book));
+  return { count: notes.length, notes };
+}
+
 export const TOOLS = [
+  {
+    name: 'aieb_save_discussion',
+    description: '독서 토론 받아쓰기를 요약한 노트를 저장(쓰기). 책 이름(book)과 언급된 쪽/장 범위(range)를 함께 남긴다. 없는 내용은 만들지 말 것.',
+    inputSchema: {
+      type: 'object',
+      properties: { title: { type: 'string' }, book: { type: 'string' }, range: { type: 'string' }, summary: { type: 'string' }, transcript: { type: 'string' } },
+    },
+    run: (dir, a) => saveDiscussion(dir, a),
+  },
+  {
+    name: 'aieb_list_discussions',
+    description: '저장한 독서 토론 노트 목록(읽기 전용). book으로 거를 수 있다.',
+    inputSchema: { type: 'object', properties: { book: { type: 'string' } } },
+    run: (dir, a) => listDiscussions(dir, a),
+  },
   {
     name: 'aieb_list_documents',
     description: 'AIEB 작성기 문서 목록(읽기 전용). date=YYYY-MM-DD(생성/수정일), since/until=ISO, query=본문·제목 검색.',

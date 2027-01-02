@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>토론 말하기 노트 · AIEB</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>토론 말하기 노트</h1>
+  <p class="sub">말하면 녹음하고 받아 적은 뒤, 핵심 문장을 골라 노트로 남겨요.</p>
+  <p class="sub">함께 있는 분들의 말도 담긴다면 먼저 동의를 받아 주세요. 음성은 브라우저의 음성 인식(아이폰은 Apple, 크롬은 Google)을 거치고, 녹음과 노트는 이 기기에만 저장돼요.</p>
+  <label for="book">책 이름</label>
+  <input id="book" type="text" placeholder="예: 데미안">
+  <label for="range">범위 (말에 "32쪽", "3장"이 나오면 채워져요)</label>
+  <input id="range" type="text">
+  <p><label class="check"><input id="keep" type="checkbox" checked> 녹음도 남기기 (받아쓰기가 안 되면 꺼 보세요)</label></p>
+  <div class="row"><button id="make">이 범위로 토론 교재 만들기</button></div>
+  <div id="guideBox" hidden>
+    <label for="guide">토론 교재 (고칠 수 있어요)</label>
+    <textarea id="guide" rows="12"></textarea>
+    <div class="row">
+      <button id="copyGuide">교재 복사</button>
+      <button id="aiGuide">AI로 더 자세히 (요청글 복사)</button>
+    </div>
+  </div>
+  <p id="guideMsg" role="status"></p>
+  <button id="rec" class="primary">말하기 시작</button>
+  <p id="msg" role="status"></p>
+  <p id="interim" aria-live="polite"></p>
+  <div id="audio"></div>
+  <label for="title">제목</label>
+  <input id="title" type="text" placeholder="예: 1월 둘째 주 토론">
+  <label for="text">받아 적은 글 (고칠 수 있어요)</label>
+  <textarea id="text" rows="8" placeholder="말하기를 누르거나, 키보드의 마이크로 여기에 입력해도 돼요"></textarea>
+  <div class="row"><button id="sum">요약하기</button><button id="ai">AI에게 요약 맡기기 (복사)</button></div>
+  <label for="summary">요약 (고칠 수 있어요)</label>
+  <textarea id="summary" rows="6"></textarea>
+  <div class="row"><button id="saveNote" class="primary">노트로 저장</button></div>
+  <section class="more">
+    <h2>저장한 노트</h2>
+    <ul id="notes" class="notes"></ul>
+    <div class="row">
+      <button id="copy">모두 복사</button>
+      <button id="file">파일로 저장</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

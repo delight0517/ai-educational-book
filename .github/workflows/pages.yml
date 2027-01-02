@@ -6,6 +6,7 @@ on:
     paths:
       - 'distribution/**'
       - 'apps/ai-educational-book-unified/apps/readest-app/public/mood-writing/**'
+      - 'apps/ai-educational-book-unified/apps/readest-app/public/talk-note/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -36,6 +37,8 @@ jobs:
         run: |
           mkdir -p distribution/mood-writing
           cp apps/ai-educational-book-unified/apps/readest-app/public/mood-writing/{index.html,style.css,app.mjs,core.mjs,cards.mjs} distribution/mood-writing/
+          mkdir -p distribution/talk-note
+          cp apps/ai-educational-book-unified/apps/readest-app/public/talk-note/{index.html,style.css,app.mjs,core.mjs} distribution/talk-note/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: distribution
@@ -61,6 +64,7 @@ jobs:
             return 1
           }
           check_page "developer/" "developer.js"
+          check_page "talk-note/" "app.mjs"
           check_page "developer/developer.js" "sanitize"
           for lang in ko en ja es de fr; do
             check_page "learn/$lang/" "hreflang="
