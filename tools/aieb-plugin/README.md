@@ -19,6 +19,8 @@ claude mcp add aieb -- node "C:\Users\delig\Desktop\app dev\ai-educational-book\
 | `aieb_list_outbox` | 읽기 | For AI에 아직 못 간(pending) 요청 + 넣을 `section` |
 | `aieb_confirm_delivery` | 쓰기 | `for_ai_notes_upsert`로 실제 기록한 뒤 호출 → 앱이 줄을 `✅TODO`로 표시 |
 | `aieb_propose_todo` | 쓰기(승인 필요) | 제안 파일만 생성. 앱에서 사용자가 승인해야 For AI에 기록 |
+| `aieb_save_discussion` | 쓰기 | 토론 요약을 책 이름·범위와 함께 `ai_export/discussions/`에 Markdown으로 저장 |
+| `aieb_list_discussions` | 읽기 | 저장한 토론 노트 목록 |
 
 ## For AI 기록 흐름
 1. 앱의 "📌 선택 → For AI TODO"가 For AI 토큰(`FOR_AI_BLUECLOUD_TOKEN` 또는 For AI 앱 설정)을 찾으면 직접 기록하고, **성공했을 때만** `✅TODO` 표시.

@@ -62,7 +62,7 @@ test('confirm_delivery flips only pending requests and validates ids', () => {
 test('mcp handler lists tools and returns tool errors as isError', () => {
   const dir = fixture();
   const list = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, dir);
-  assert.equal(list.result.tools.length, 5);
+  assert.equal(list.result.tools.length, 7);
   const bad = handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'aieb_read_document', arguments: { id: 'zzz' } } }, dir);
   assert.equal(bad.result.isError, true);
   const ok = handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'aieb_list_documents', arguments: { date: '2026-12-18' } } }, dir);
